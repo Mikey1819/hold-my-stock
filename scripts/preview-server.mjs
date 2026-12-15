@@ -31,11 +31,26 @@ const MIME_TYPES = {
   '.map': 'application/json',
 };
 
+const PROXY_CACHE_TTL_MS = 60 * 1000;
+const proxyCache = new Map();
+
+// Serialize api.nasdaq.com calls to avoid Akamai burst throttling
+let nasdaqChain = Promise.resolve();
+function runForHost(hostname, fn) {
+  if (hostname !== 'api.nasdaq.com') return fn();
+  const next = nasdaqChain.then(async () => {
+    const out = await fn();
+    await new Promise((r) => setTimeout(r, 120));
+    return out;
+  });
+  nasdaqChain = next.catch(() => {});
+  return next;
+}
+
 const server = http.createServer(async (req, res) => {
   try {
     const reqUrl = new URL(req.url || '/', `http://127.0.0.1:${PORT}`);
 
-    // Localhost CORS proxy for Yahoo Finance & Nasdaq public endpoints only
     if (reqUrl.pathname === '/api/proxy') {
       const targetRaw = reqUrl.searchParams.get('url');
       if (!targetRaw) {
@@ -62,28 +77,57 @@ const server = http.createServer(async (req, res) => {
         return;
       }
 
-      const upstream = await fetch(targetUrl.toString(), {
-        headers: {
-          'User-Agent':
-            'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
-          Accept: 'application/json, application/xml, text/xml, */*',
-        },
-      });
-      const buf = Buffer.from(await upstream.arrayBuffer());
-      res.writeHead(upstream.status, {
-        'Content-Type':
-          upstream.headers.get('content-type') || 'application/octet-stream',
-        'Cache-Control': 'public, max-age=30',
-      });
-      res.end(buf);
+      const cacheKey = targetUrl.toString();
+      const cached = proxyCache.get(cacheKey);
+      if (cached && Date.now() - cached.fetchedAt < PROXY_CACHE_TTL_MS) {
+        res.writeHead(cached.status, {
+          'Content-Type': cached.contentType,
+          'Cache-Control': 'public, max-age=30',
+        });
+        res.end(cached.body);
+        return;
+      }
+
+      try {
+        const result = await runForHost(targetUrl.hostname, async () => {
+          const upstream = await fetch(cacheKey, {
+            headers: {
+              'User-Agent':
+                'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+              Accept: 'application/json, application/xml, text/xml, */*',
+              'Accept-Language': 'en-US,en;q=0.9',
+            },
+            signal: AbortSignal.timeout(7000),
+          });
+          const body = Buffer.from(await upstream.arrayBuffer());
+          const contentType =
+            upstream.headers.get('content-type') || 'application/octet-stream';
+          return { status: upstream.status, contentType, body };
+        });
+
+        if (result.status >= 200 && result.status < 300) {
+          proxyCache.set(cacheKey, { ...result, fetchedAt: Date.now() });
+        }
+
+        res.writeHead(result.status, {
+          'Content-Type': result.contentType,
+          'Cache-Control': 'public, max-age=30',
+        });
+        res.end(result.body);
+      } catch (err) {
+        res.writeHead(504, { 'Content-Type': 'text/plain' });
+        res.end(err instanceof Error ? err.message : 'Upstream timeout');
+      }
       return;
     }
 
-    // Serve static Expo web bundle from dist-web/
     const safePath = path
       .normalize(decodeURIComponent(reqUrl.pathname))
       .replace(/^(\.\.[/\\])+/, '');
-    let filePath = path.join(DIST_DIR, safePath === '/' ? 'index.html' : safePath);
+    let filePath = path.join(
+      DIST_DIR,
+      safePath === '/' ? 'index.html' : safePath
+    );
 
     if (!filePath.startsWith(DIST_DIR)) {
       res.writeHead(403);
@@ -92,7 +136,6 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (!fs.existsSync(filePath) || fs.statSync(filePath).isDirectory()) {
-      // Expo Router SPA fallback
       filePath = path.join(DIST_DIR, 'index.html');
     }
 

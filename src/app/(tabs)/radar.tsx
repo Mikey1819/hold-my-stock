@@ -17,6 +17,7 @@ import { NewsCard } from '@/components/NewsCard';
 import { usePalette } from '@/hooks/use-palette';
 import { useTrades } from '@/hooks/use-trades';
 import {
+  buildUnifiedEventsForTrades,
   fetchRadarBundle,
   getTrackedTradesForRadar,
 } from '@/services/newsAndEvents';
@@ -37,8 +38,16 @@ export default function RadarScreen() {
     [trackedTrades]
   );
 
-  const [symbols, setSymbols] = useState<string[]>([]);
-  const [events, setEvents] = useState<StockEvent[]>([]);
+  const initialSymbols = useMemo(
+    () =>
+      Array.from(new Set(trackedTrades.map((t) => t.symbol.toUpperCase()))).sort(),
+    [trackedTrades]
+  );
+
+  const [symbols, setSymbols] = useState<string[]>(initialSymbols);
+  const [events, setEvents] = useState<StockEvent[]>(() =>
+    buildUnifiedEventsForTrades(trackedTrades, {})
+  );
   const [news, setNews] = useState<StockNewsItem[]>([]);
   const [selectedSymbol, setSelectedSymbol] = useState<string>('ALL');
   const [loading, setLoading] = useState(false);
@@ -53,6 +62,11 @@ export default function RadarScreen() {
         setNews([]);
         return;
       }
+      // Show tracked symbols & planned sell dates immediately while live intel loads
+      setSymbols(initialSymbols);
+      setEvents((prev) =>
+        prev.length > 0 ? prev : buildUnifiedEventsForTrades(trackedTrades, {})
+      );
       if (!force) setLoading(true);
       try {
         const bundle = await fetchRadarBundle(trackedTrades, force);
@@ -212,73 +226,73 @@ export default function RadarScreen() {
         })}
       </ScrollView>
 
-      {loading ? (
-        <View style={styles.loadingWrap}>
-          <ActivityIndicator size="large" color={c.accent} />
+      {loading && (
+        <View style={styles.inlineLoading}>
+          <ActivityIndicator size="small" color={c.accent} />
           <Text style={[styles.loadingText, { color: c.textSecondary }]}>
             Scanning earnings, dividends & latest headlines...
           </Text>
         </View>
+      )}
+
+      {/* Upcoming Events */}
+      <View style={styles.sectionHeader}>
+        <Ionicons name="calendar-outline" size={16} color={c.accent} />
+        <Text style={[styles.sectionTitle, { color: c.text }]}>
+          Upcoming Events ({filteredEvents.length})
+        </Text>
+      </View>
+
+      {filteredEvents.length > 0 ? (
+        filteredEvents.map((ev) => (
+          <EventCard
+            key={ev.id}
+            event={ev}
+            reminded={!!remindedIds[ev.id]}
+            onPress={
+              ev.tradeId
+                ? () =>
+                    router.push({
+                      pathname: '/trade/[id]',
+                      params: { id: ev.tradeId! },
+                    })
+                : undefined
+            }
+            onRemind={
+              ev.kind !== 'estimated_sell'
+                ? () => void handleSetEventReminder(ev)
+                : undefined
+            }
+          />
+        ))
       ) : (
-        <>
-          {/* Upcoming Events */}
-          <View style={styles.sectionHeader}>
-            <Ionicons name="calendar-outline" size={16} color={c.accent} />
-            <Text style={[styles.sectionTitle, { color: c.text }]}>
-              Upcoming Events ({filteredEvents.length})
-            </Text>
-          </View>
+        <Text style={[styles.emptySection, { color: c.textMuted }]}>
+          No upcoming events found for this selection.
+        </Text>
+      )}
 
-          {filteredEvents.length > 0 ? (
-            filteredEvents.map((ev) => (
-              <EventCard
-                key={ev.id}
-                event={ev}
-                reminded={!!remindedIds[ev.id]}
-                onPress={
-                  ev.tradeId
-                    ? () =>
-                        router.push({
-                          pathname: '/trade/[id]',
-                          params: { id: ev.tradeId! },
-                        })
-                    : undefined
-                }
-                onRemind={
-                  ev.kind !== 'estimated_sell'
-                    ? () => void handleSetEventReminder(ev)
-                    : undefined
-                }
-              />
-            ))
-          ) : (
-            <Text style={[styles.emptySection, { color: c.textMuted }]}>
-              No upcoming events found for this selection.
-            </Text>
-          )}
+      {/* Related News */}
+      <View style={[styles.sectionHeader, { marginTop: 14 }]}>
+        <Ionicons name="newspaper-outline" size={16} color={c.accent} />
+        <Text style={[styles.sectionTitle, { color: c.text }]}>
+          Related Stock News ({filteredNews.length})
+        </Text>
+      </View>
 
-          {/* Related News */}
-          <View style={[styles.sectionHeader, { marginTop: 14 }]}>
-            <Ionicons name="newspaper-outline" size={16} color={c.accent} />
-            <Text style={[styles.sectionTitle, { color: c.text }]}>
-              Related Stock News ({filteredNews.length})
-            </Text>
-          </View>
-
-          {filteredNews.length > 0 ? (
-            filteredNews.map((item) => (
-              <NewsCard
-                key={`${item.symbol}-${item.id}`}
-                item={item}
-                showTicker={selectedSymbol === 'ALL'}
-              />
-            ))
-          ) : (
-            <Text style={[styles.emptySection, { color: c.textMuted }]}>
-              No recent headlines returned right now. Pull down to retry.
-            </Text>
-          )}
-        </>
+      {filteredNews.length > 0 ? (
+        filteredNews.map((item) => (
+          <NewsCard
+            key={`${item.symbol}-${item.id}`}
+            item={item}
+            showTicker={selectedSymbol === 'ALL'}
+          />
+        ))
+      ) : (
+        <Text style={[styles.emptySection, { color: c.textMuted }]}>
+          {loading
+            ? 'Loading related headlines...'
+            : 'No recent headlines returned right now. Pull down to retry.'}
+        </Text>
       )}
     </ScrollView>
   );
@@ -318,6 +332,12 @@ const styles = StyleSheet.create({
   },
   emptySection: {
     fontSize: 13,
+    marginBottom: 12,
+  },
+  inlineLoading: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
     marginBottom: 12,
   },
   loadingWrap: {

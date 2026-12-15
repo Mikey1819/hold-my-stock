@@ -287,21 +287,26 @@ export async function fetchStockUpcomingEvents(
 
   const events: StockEvent[] = [];
 
-  const [earnRes, divRes] = await Promise.allSettled([
-    httpGetJson<NasdaqEarningsPayload>(
-      `https://api.nasdaq.com/api/analyst/${encodeURIComponent(sym)}/earnings-date`
-    ),
-    httpGetJson<NasdaqDividendsPayload>(
-      `https://api.nasdaq.com/api/quote/${encodeURIComponent(sym)}/dividends?assetclass=stocks`
-    ),
-  ]);
-
-  if (earnRes.status === 'fulfilled' && earnRes.value) {
-    const earnEvent = parseNasdaqEarnings(sym, earnRes.value);
+  // Query Nasdaq earnings then dividends sequentially to avoid Akamai burst throttling
+  try {
+    const earnPayload = await httpGetJson<NasdaqEarningsPayload>(
+      `https://api.nasdaq.com/api/analyst/${encodeURIComponent(sym)}/earnings-date`,
+      7000
+    );
+    const earnEvent = parseNasdaqEarnings(sym, earnPayload);
     if (earnEvent) events.push(earnEvent);
+  } catch {
+    // Continue even if earnings endpoint fails or times out
   }
-  if (divRes.status === 'fulfilled' && divRes.value) {
-    events.push(...parseNasdaqDividends(sym, divRes.value));
+
+  try {
+    const divPayload = await httpGetJson<NasdaqDividendsPayload>(
+      `https://api.nasdaq.com/api/quote/${encodeURIComponent(sym)}/dividends?assetclass=stocks`,
+      7000
+    );
+    events.push(...parseNasdaqDividends(sym, divPayload));
+  } catch {
+    // Continue even if dividends endpoint fails or times out
   }
 
   events.sort((a, b) => a.dateMs - b.dateMs);
@@ -379,18 +384,21 @@ export async function fetchRadarBundle(
     return { symbols: [], events: [], news: [] };
   }
 
-  const [eventSettled, newsSettled] = await Promise.all([
-    Promise.allSettled(symbols.map((sym) => fetchStockUpcomingEvents(sym, forceRefresh))),
-    Promise.allSettled(symbols.map((sym) => fetchStockNews(sym, 5, forceRefresh))),
-  ]);
+  // Fetch RSS news in parallel, while pacing Nasdaq calendar requests per symbol
+  const newsPromise = Promise.allSettled(
+    symbols.map((sym) => fetchStockNews(sym, 5, forceRefresh))
+  );
 
   const externalBySymbol: Record<string, StockEvent[]> = {};
-  symbols.forEach((sym, i) => {
-    const res = eventSettled[i];
-    if (res.status === 'fulfilled') {
-      externalBySymbol[sym] = res.value;
+  for (const sym of symbols) {
+    try {
+      externalBySymbol[sym] = await fetchStockUpcomingEvents(sym, forceRefresh);
+    } catch {
+      externalBySymbol[sym] = [];
     }
-  });
+  }
+
+  const newsSettled = await newsPromise;
 
   const allNews: StockNewsItem[] = [];
   const seenLinks = new Set<string>();
@@ -398,7 +406,6 @@ export async function fetchRadarBundle(
     const res = newsSettled[i];
     if (res.status === 'fulfilled') {
       for (const item of res.value) {
-        // Deduplicate identical article links across symbols while keeping the first matched ticker
         const key = `${item.symbol}::${item.link}`;
         if (!seenLinks.has(key)) {
           seenLinks.add(key);
