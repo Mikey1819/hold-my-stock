@@ -3,10 +3,10 @@
 ## 1. SQLite Database (`holdmystock.db`)
 
 - **Native:** `src/db/client.ts` via `expo-sqlite` (`openDatabaseAsync('holdmystock.db')`), WAL mode + foreign keys enabled.
-- **Web preview:** `src/db/client.web.ts` stubs native SQLite (no `expo-sqlite` import) and `tradesRepo.ts` / `settingsRepo.ts` fall back to `localStorage` keys (`holdmystock_trades_v1`, `holdmystock_notes_v1`, `holdmystock_user_settings_v1`, `holdmystock_safe_copy_v1`).
+- **Web preview:** `src/db/client.web.ts` stubs native SQLite (no `expo-sqlite` import) and `tradesRepo.ts` / `settingsRepo.ts` / `eventAlertsRepo.ts` fall back to `localStorage` keys (`holdmystock_trades_v1`, `holdmystock_notes_v1`, `holdmystock_user_settings_v1`, `holdmystock_event_reminders_v1`, `holdmystock_safe_copy_v1`).
 - **Schema version:** Tracked via `PRAGMA user_version` (`CURRENT_SCHEMA_VERSION = 2` in `src/utils/backup.ts`).
   - **v1:** `trades`, `trade_notes`, indexes (`idx_trades_status`, `idx_trades_symbol`, `idx_trades_sell_at`, `idx_trade_notes_trade`).
-  - **v2:** `app_meta (key TEXT PK, value TEXT, updated_at INTEGER)` storing `schema_migrated_v2` and `user_settings_v1`.
+  - **v2:** `app_meta (key TEXT PK, value TEXT, updated_at INTEGER)` storing `schema_migrated_v2`, `user_settings_v1`, and `event_reminders_v1`.
   - **Migration rule:** Future upgrades (`v3+`) must ONLY use `CREATE TABLE IF NOT EXISTS` / `ALTER TABLE ... ADD COLUMN` inside `runMigrations()` and increment `CURRENT_SCHEMA_VERSION`. Never drop or truncate user tables.
 
 ### `trades` Table Columns (`src/types/trade.ts` ↔ `src/db/tradesRepo.ts`)
@@ -29,7 +29,7 @@
 | `exit_condition` | `exitCondition` | `TEXT` nullable |
 | `reminder_enabled` | `reminderEnabled` | `INTEGER` (`0` or `1`) |
 | `reminder_id` | `reminderId` | `TEXT` nullable local notification ID |
-| `status` | `status` | `'open' \| 'closed'` |
+| `status` | `status` | `'open' \| 'watching' \| 'closed'` |
 | `sell_at` | `sellAt` | `INTEGER` nullable UTC ms |
 | `sell_price` | `sellPrice` | `REAL` nullable (USD) |
 | `sell_reflection` | `sellReflection` | `TEXT` nullable |
@@ -46,13 +46,16 @@ Stored as JSON in `app_meta` under key `user_settings_v1`, normalized defensivel
 
 ```ts
 interface UserSettings {
-  theme: 'system' | 'dark' | 'light';
+  theme: 'system' | 'dark' | 'oled' | 'light';
   accent: 'teal' | 'emerald' | 'ocean' | 'violet' | 'amber' | 'rose';
   textSize: 'compact' | 'normal' | 'large'; // 0.92 | 1.0 | 1.12
   hideAmounts: boolean;
   defaultSellHorizonMonths: 1 | 3 | 6 | 12 | 24;
   defaultReminderEnabled: boolean;
   reminderHour: number; // 0..23 local hour (presets: 8, 9, 12, 18, 21)
+  reminderLeadDays: 0 | 1 | 3 | 7; // same day, 1d, 3d, 1w before estimated sell date
+  dueSoonWindowDays: 7 | 14 | 30; // countdown "Due soon" warning threshold
+  showChartsOnDetail: boolean; // show/hide interactive SVG price chart on Trade Detail
   defaultSort: 'sell_date' | 'best_pnl' | 'newest';
   thesisTags: string[];
   displayName: string; // max 40 chars

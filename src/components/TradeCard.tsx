@@ -42,7 +42,10 @@ export function TradeCard({ trade, quote, onPress }: TradeCardProps) {
   const pnlColor = isUp ? c.profit : c.loss;
   const pnlBg = isUp ? c.profitBg : c.lossBg;
 
-  const countdown = !isClosed && !isWatching ? getSellCountdown(trade.estimatedSellAt) : null;
+  const countdown =
+    !isClosed && !isWatching
+      ? getSellCountdown(trade.estimatedSellAt, Date.now(), settings.dueSoonWindowDays)
+      : null;
   const exitAdherence = isClosed ? getExitAdherence(trade) : null;
   const daysHeld = getDaysHeld(trade.buyAt, isClosed ? trade.sellAt ?? Date.now() : Date.now());
 

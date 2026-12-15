@@ -181,7 +181,8 @@ export interface SellCountdown {
 
 export function getSellCountdown(
   estimatedSellAt: number,
-  nowMs: number = Date.now()
+  nowMs: number = Date.now(),
+  soonWindowDays = 14
 ): SellCountdown {
   const diffMs = estimatedSellAt - nowMs;
   const daysLeft = Math.ceil(diffMs / DAY_MS);
@@ -211,7 +212,7 @@ export function getSellCountdown(
       label: 'Sell tomorrow',
     };
   }
-  if (daysLeft <= 14) {
+  if (daysLeft <= soonWindowDays) {
     return {
       daysLeft,
       isOverdue: false,
@@ -234,6 +235,36 @@ export function getSellCountdown(
     isSoon: false,
     label: months >= 12 ? `Sell in ${(daysLeft / 365).toFixed(1)}y` : `Sell in ~${months}mo`,
   };
+}
+
+export function computeReminderFireDate(
+  targetDateMs: number,
+  leadDays: number,
+  reminderHour: number,
+  nowMs: number = Date.now()
+): Date {
+  const safeHour =
+    Number.isInteger(reminderHour) && reminderHour >= 0 && reminderHour <= 23
+      ? reminderHour
+      : 9;
+  const safeLead = Number.isFinite(leadDays) && leadDays >= 0 ? leadDays : 0;
+
+  const candidate = new Date(targetDateMs - safeLead * DAY_MS);
+  candidate.setHours(safeHour, 0, 0, 0);
+
+  const minTrigger = nowMs + 60 * 1000;
+  if (candidate.getTime() > minTrigger) {
+    return candidate;
+  }
+
+  // Fallback to target day itself if lead date already passed
+  const onDay = new Date(targetDateMs);
+  onDay.setHours(safeHour, 0, 0, 0);
+  if (onDay.getTime() > minTrigger) {
+    return onDay;
+  }
+
+  return new Date(nowMs + 60 * 60 * 1000);
 }
 
 export function getDaysHeld(buyAt: number, endAt: number = Date.now()): number {

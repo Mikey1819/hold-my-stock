@@ -2,6 +2,7 @@ import { Platform } from 'react-native';
 import * as Notifications from 'expo-notifications';
 
 import { formatCurrency } from '../utils/format';
+import { computeReminderFireDate } from '../utils/pricing';
 
 let initialized = false;
 
@@ -50,6 +51,7 @@ export async function scheduleSellReminder(params: {
   buyReason: string;
   estimatedSellAt: number;
   reminderHour?: number;
+  leadDays?: number;
 }): Promise<string | null> {
   if (Platform.OS === 'web') return null;
 
@@ -57,28 +59,29 @@ export async function scheduleSellReminder(params: {
     const granted = await ensureNotificationPermission();
     if (!granted) return null;
 
-    const hour =
-      typeof params.reminderHour === 'number' &&
-      params.reminderHour >= 0 &&
-      params.reminderHour <= 23
-        ? params.reminderHour
-        : 9;
-
-    const target = new Date(params.estimatedSellAt);
-    target.setHours(hour, 0, 0, 0);
-
-    const minTrigger = Date.now() + 60 * 1000;
-    const fireAt = target.getTime() > minTrigger ? target : new Date(Date.now() + 60 * 60 * 1000);
+    const leadDays = params.leadDays ?? 1;
+    const fireAt = computeReminderFireDate(
+      params.estimatedSellAt,
+      leadDays,
+      params.reminderHour ?? 9
+    );
 
     const snippet =
       params.buyReason.length > 90
         ? `${params.buyReason.slice(0, 87)}...`
         : params.buyReason;
 
-    const id = await Notifications.scheduleNotificationAsync({
+    const leadPrefix =
+      leadDays === 0
+        ? 'Your planned sell date is today'
+        : leadDays === 1
+          ? 'Your planned sell date is tomorrow'
+          : `Your planned sell date is in ${leadDays} days`;
+
+    return await Notifications.scheduleNotificationAsync({
       content: {
         title: `HoldMyStock: Review ${params.symbol}`,
-        body: `Your planned sell date is here (bought @ ${formatCurrency(
+        body: `${leadPrefix} (bought @ ${formatCurrency(
           params.buyPrice
         )}). Reason: "${snippet}"`,
         data: { tradeId: params.tradeId, symbol: params.symbol },
@@ -89,8 +92,6 @@ export async function scheduleSellReminder(params: {
         channelId: Platform.OS === 'android' ? 'sell-reminders' : undefined,
       },
     });
-
-    return id;
   } catch {
     return null;
   }
@@ -109,20 +110,11 @@ export async function scheduleEventReminder(params: {
     const granted = await ensureNotificationPermission();
     if (!granted) return null;
 
-    const hour =
-      typeof params.reminderHour === 'number' &&
-      params.reminderHour >= 0 &&
-      params.reminderHour <= 23
-        ? params.reminderHour
-        : 9;
-
-    const reminderDate = new Date(params.eventDateMs - 24 * 60 * 60 * 1000);
-    reminderDate.setHours(hour, 0, 0, 0);
-
-    const fireAt =
-      reminderDate.getTime() > Date.now() + 60 * 1000
-        ? reminderDate
-        : new Date(Date.now() + 2 * 60 * 1000);
+    const fireAt = computeReminderFireDate(
+      params.eventDateMs,
+      1,
+      params.reminderHour ?? 9
+    );
 
     return await Notifications.scheduleNotificationAsync({
       content: {
@@ -140,6 +132,30 @@ export async function scheduleEventReminder(params: {
     });
   } catch {
     return null;
+  }
+}
+
+export async function sendTestNotification(): Promise<boolean> {
+  if (Platform.OS === 'web') return false;
+  try {
+    const granted = await ensureNotificationPermission();
+    if (!granted) return false;
+
+    await Notifications.scheduleNotificationAsync({
+      content: {
+        title: 'HoldMyStock Alerts Active',
+        body: 'Sell-date and upcoming earnings/dividend reminders are working on this phone.',
+        data: { test: true },
+      },
+      trigger: {
+        type: Notifications.SchedulableTriggerInputTypes.DATE,
+        date: new Date(Date.now() + 3000),
+        channelId: Platform.OS === 'android' ? 'sell-reminders' : undefined,
+      },
+    });
+    return true;
+  } catch {
+    return false;
   }
 }
 

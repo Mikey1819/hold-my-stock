@@ -65,6 +65,7 @@ interface TradesContextValue {
   ) => Promise<{ addedTrades: number; updatedTrades: number; addedNotes: number }>;
   seedSamplePortfolio: () => Promise<void>;
   seedSampleClosedTrades: () => Promise<void>;
+  resyncAllReminders: () => Promise<number>;
 }
 
 const TradesContext = createContext<TradesContextValue | null>(null);
@@ -129,6 +130,7 @@ export function TradesProvider({ children }: { children: React.ReactNode }) {
         buyReason: created.buyReason,
         estimatedSellAt: created.estimatedSellAt,
         reminderHour: settings.reminderHour,
+        leadDays: settings.reminderLeadDays,
       });
       if (reminderId) {
         const patched = await updateTrade(created.id, { reminderId });
@@ -143,7 +145,7 @@ export function TradesProvider({ children }: { children: React.ReactNode }) {
       .catch(() => {});
 
     return finalTrade;
-  }, [settings.reminderHour]);
+  }, [settings.reminderHour, settings.reminderLeadDays]);
 
   const editTrade = useCallback(
     async (id: string, patch: UpdateTradeInput): Promise<Trade | null> => {
@@ -166,6 +168,7 @@ export function TradesProvider({ children }: { children: React.ReactNode }) {
             buyReason: patch.buyReason ?? existing.buyReason,
             estimatedSellAt: patch.estimatedSellAt ?? existing.estimatedSellAt,
             reminderHour: settings.reminderHour,
+            leadDays: settings.reminderLeadDays,
           });
           nextPatch.reminderId = reminderId;
         } else {
@@ -179,7 +182,7 @@ export function TradesProvider({ children }: { children: React.ReactNode }) {
       }
       return updated;
     },
-    [trades, settings.reminderHour]
+    [trades, settings.reminderHour, settings.reminderLeadDays]
   );
 
   const markTradeClosed = useCallback(
@@ -209,6 +212,7 @@ export function TradesProvider({ children }: { children: React.ReactNode }) {
           buyReason: existing.buyReason,
           estimatedSellAt: input.estimatedSellAt,
           reminderHour: settings.reminderHour,
+          leadDays: settings.reminderLeadDays,
         });
       }
       const converted = await convertWatchlistTrade(id, {
@@ -220,7 +224,7 @@ export function TradesProvider({ children }: { children: React.ReactNode }) {
       }
       return converted;
     },
-    [trades, settings.reminderHour]
+    [trades, settings.reminderHour, settings.reminderLeadDays]
   );
 
   const reopenClosedTrade = useCallback(async (id: string): Promise<Trade | null> => {
@@ -383,6 +387,34 @@ export function TradesProvider({ children }: { children: React.ReactNode }) {
     setTrades((prev) => [...newlyClosed, ...prev]);
   }, []);
 
+  const resyncAllReminders = useCallback(async (): Promise<number> => {
+    const targets = trades.filter((t) => t.status === 'open' && t.reminderEnabled);
+    let updatedCount = 0;
+    const nextList = [...trades];
+
+    for (const t of targets) {
+      await cancelReminder(t.reminderId);
+      const newId = await scheduleSellReminder({
+        tradeId: t.id,
+        symbol: t.symbol,
+        buyPrice: t.buyPrice,
+        buyReason: t.buyReason,
+        estimatedSellAt: t.estimatedSellAt,
+        reminderHour: settings.reminderHour,
+        leadDays: settings.reminderLeadDays,
+      });
+      const patched = await updateTrade(t.id, { reminderId: newId });
+      if (patched) {
+        const idx = nextList.findIndex((x) => x.id === t.id);
+        if (idx >= 0) nextList[idx] = patched;
+        updatedCount += 1;
+      }
+    }
+
+    setTrades(nextList);
+    return updatedCount;
+  }, [trades, settings.reminderHour, settings.reminderLeadDays]);
+
   const openTrades = trades
     .filter((t) => t.status === 'open')
     .sort((a, b) => a.estimatedSellAt - b.estimatedSellAt);
@@ -419,6 +451,7 @@ export function TradesProvider({ children }: { children: React.ReactNode }) {
         importBackup,
         seedSamplePortfolio,
         seedSampleClosedTrades,
+        resyncAllReminders,
       }}>
       {children}
     </TradesContext.Provider>

@@ -33,9 +33,14 @@ import {
   pickBackupJsonFile,
   readSafeCopy,
 } from '@/services/backupStorage';
+import { sendTestNotification } from '@/services/notifications';
 import {
+  DUE_SOON_OPTIONS,
+  type DueSoonWindowDays,
   type HoldingsSortMode,
   REMINDER_HOUR_OPTIONS,
+  REMINDER_LEAD_OPTIONS,
+  type ReminderLeadDays,
   type SellHorizonMonths,
   type TextSizePreference,
   type ThemePreference,
@@ -56,7 +61,7 @@ export default function SettingsScreen() {
     resetDefaultTags,
     resetAllSettings,
   } = useSettings();
-  const { trades, importBackup } = useTrades();
+  const { trades, importBackup, resyncAllReminders } = useTrades();
   const versionInfo = getAppVersionInfo();
 
   const [schemaVersion, setSchemaVersion] = useState<number>(versionInfo.schemaVersion);
@@ -452,6 +457,22 @@ export default function SettingsScreen() {
             accessibilityLabel="Privacy Mode"
           />
         </View>
+
+        <View style={[styles.switchRow, { borderTopColor: c.border }]}>
+          <View style={{ flex: 1 }}>
+            <Text style={[styles.switchTitle, { color: c.text }]}>
+              Show Price Chart on Trade Detail
+            </Text>
+            <Text style={[styles.switchSub, { color: c.textSecondary }]}>
+              Displays interactive SVG chart with buy & target markers
+            </Text>
+          </View>
+          <AppSwitch
+            value={settings.showChartsOnDetail}
+            onValueChange={(v) => void updateSettings({ showChartsOnDetail: v })}
+            accessibilityLabel="Show Price Chart on Trade Detail"
+          />
+        </View>
       </View>
 
       {/* 2. Trading & Reminder Defaults */}
@@ -541,6 +562,76 @@ export default function SettingsScreen() {
 
         <View style={{ gap: 6 }}>
           <Text style={[styles.fieldLabel, { color: c.textSecondary }]}>
+            “Due Soon” Warning Window
+          </Text>
+          <View style={styles.segmentRow}>
+            {DUE_SOON_OPTIONS.map((opt) => {
+              const active = settings.dueSoonWindowDays === opt.days;
+              return (
+                <Pressable
+                  key={opt.days}
+                  onPress={() =>
+                    void updateSettings({
+                      dueSoonWindowDays: opt.days as DueSoonWindowDays,
+                    })
+                  }
+                  style={[
+                    styles.segmentBtn,
+                    {
+                      backgroundColor: active ? c.accent : c.surfaceAlt,
+                      borderColor: active ? c.accent : c.border,
+                    },
+                  ]}>
+                  <Text
+                    style={[
+                      styles.segmentText,
+                      { color: active ? c.accentText : c.text },
+                    ]}>
+                    {opt.label}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </View>
+        </View>
+
+        <View style={{ gap: 6 }}>
+          <Text style={[styles.fieldLabel, { color: c.textSecondary }]}>
+            Sell-Date Alert Lead Time
+          </Text>
+          <View style={styles.segmentRow}>
+            {REMINDER_LEAD_OPTIONS.map((opt) => {
+              const active = settings.reminderLeadDays === opt.days;
+              return (
+                <Pressable
+                  key={opt.days}
+                  onPress={() =>
+                    void updateSettings({
+                      reminderLeadDays: opt.days as ReminderLeadDays,
+                    })
+                  }
+                  style={[
+                    styles.segmentBtn,
+                    {
+                      backgroundColor: active ? c.accent : c.surfaceAlt,
+                      borderColor: active ? c.accent : c.border,
+                    },
+                  ]}>
+                  <Text
+                    style={[
+                      styles.segmentText,
+                      { color: active ? c.accentText : c.text },
+                    ]}>
+                    {opt.label}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </View>
+        </View>
+
+        <View style={{ gap: 6 }}>
+          <Text style={[styles.fieldLabel, { color: c.textSecondary }]}>
             Preferred Reminder Hour (Local Time)
           </Text>
           <View style={styles.chipsWrap}>
@@ -586,6 +677,52 @@ export default function SettingsScreen() {
             }
             accessibilityLabel="Enable Sell-Date Alerts by Default"
           />
+        </View>
+
+        <View style={styles.btnRow}>
+          <Pressable
+            onPress={async () => {
+              const ok = await sendTestNotification();
+              notify(
+                ok ? 'Test Alert Scheduled' : 'Mobile Device Only',
+                ok
+                  ? 'A test notification will arrive in 3 seconds.'
+                  : 'Local phone notifications run on Android/iOS builds (not web preview).'
+              );
+            }}
+            style={[
+              styles.secondaryBtn,
+              { backgroundColor: c.surfaceAlt, borderColor: c.border, flex: 1 },
+            ]}>
+            <Ionicons name="notifications-outline" size={15} color={c.accent} />
+            <Text style={[styles.secondaryBtnText, { color: c.text }]}>
+              Test Alert
+            </Text>
+          </Pressable>
+
+          <Pressable
+            onPress={async () => {
+              const count = await resyncAllReminders();
+              const hour12 = settings.reminderHour % 12 || 12;
+              const meridiem = settings.reminderHour >= 12 ? 'PM' : 'AM';
+              notify(
+                'Alerts Resynced',
+                `Updated ${count} open position alert(s) to ${
+                  settings.reminderLeadDays === 0
+                    ? 'same day'
+                    : `${settings.reminderLeadDays}d before`
+                } at ${hour12}:00 ${meridiem}.`
+              );
+            }}
+            style={[
+              styles.secondaryBtn,
+              { backgroundColor: c.surfaceAlt, borderColor: c.border, flex: 1 },
+            ]}>
+            <Ionicons name="sync-outline" size={15} color={c.accent} />
+            <Text style={[styles.secondaryBtnText, { color: c.text }]}>
+              Resync Alerts
+            </Text>
+          </Pressable>
         </View>
       </View>
 

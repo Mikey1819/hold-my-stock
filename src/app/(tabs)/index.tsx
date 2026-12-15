@@ -87,7 +87,11 @@ export default function HoldingsScreen() {
     let avgPctCount = 0;
 
     for (const t of openTrades) {
-      const cd = getSellCountdown(t.estimatedSellAt);
+      const cd = getSellCountdown(
+        t.estimatedSellAt,
+        Date.now(),
+        settings.dueSoonWindowDays
+      );
       if (cd.isSoon) dueSoon += 1;
 
       const q = quotes[t.symbol];
@@ -116,7 +120,7 @@ export default function HoldingsScreen() {
       totalPctPnl,
       hasWeightedCost: totalCost > 0,
     };
-  }, [openTrades, quotes]);
+  }, [openTrades, quotes, settings.dueSoonWindowDays]);
 
   const visibleTrades = useMemo(() => {
     const qLower = searchText.trim().toLowerCase();
@@ -136,7 +140,11 @@ export default function HoldingsScreen() {
       }
 
       if (filterMode === 'due_soon') {
-        return getSellCountdown(t.estimatedSellAt).isSoon;
+        return getSellCountdown(
+          t.estimatedSellAt,
+          Date.now(),
+          settings.dueSoonWindowDays
+        ).isSoon;
       }
       if (filterMode === 'alerts') {
         return t.reminderEnabled;
@@ -163,7 +171,7 @@ export default function HoldingsScreen() {
       }
       return a.estimatedSellAt - b.estimatedSellAt;
     });
-  }, [openTrades, quotes, searchText, filterMode, sortMode]);
+  }, [openTrades, quotes, searchText, filterMode, sortMode, settings.dueSoonWindowDays]);
 
   const activeList = viewMode === 'watchlist' ? watchingTrades : visibleTrades;
 
@@ -261,7 +269,7 @@ export default function HoldingsScreen() {
                     </Text>
                     <Text style={[styles.summarySub, { color: c.textMuted }]}>
                       {summary.dueSoon > 0
-                        ? `${summary.dueSoon} due within 14d`
+                        ? `${summary.dueSoon} due within ${settings.dueSoonWindowDays}d`
                         : 'All within horizon'}
                     </Text>
                   </View>

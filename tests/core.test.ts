@@ -31,6 +31,7 @@ import {
   addMonths,
   calculateAveragedPosition,
   calculatePnl,
+  computeReminderFireDate,
   findNearestCandle,
   getSellCountdown,
   selectChartInterval,
@@ -511,4 +512,36 @@ test('watchlist status persists through backup and tracks external Radar events 
   const unified = buildUnifiedEventsForTrades([watchItem], { AMZN: [earnEvent] }, now);
   assert.equal(unified.length, 1);
   assert.equal(unified[0].kind, 'earnings');
+});
+
+test('smart reminder fire date respects lead days, preferred hour, and past-date fallback', () => {
+  const now = new Date(2026, 11, 16, 10, 0, 0).getTime();
+  const target10d = new Date(2026, 11, 26, 15, 0, 0).getTime();
+
+  // 3 days before Dec 26 at 21:00 -> Dec 23 at 21:00
+  const fire3d = computeReminderFireDate(target10d, 3, 21, now);
+  assert.equal(fire3d.getFullYear(), 2026);
+  assert.equal(fire3d.getMonth(), 11);
+  assert.equal(fire3d.getDate(), 23);
+  assert.equal(fire3d.getHours(), 21);
+
+  // Target tomorrow with 7-day lead -> falls back to target day at preferred hour
+  const targetTomorrow = new Date(2026, 11, 17, 15, 0, 0).getTime();
+  const fireFallback = computeReminderFireDate(targetTomorrow, 7, 21, now);
+  assert.equal(fireFallback.getDate(), 17);
+  assert.equal(fireFallback.getHours(), 21);
+
+  // Custom Due Soon window
+  assert.equal(getSellCountdown(now + 20 * DAY_MS, now, 14).isSoon, false);
+  assert.equal(getSellCountdown(now + 20 * DAY_MS, now, 30).isSoon, true);
+
+  // Settings normalize new Cycle 7 fields
+  const s = normalizeUserSettings({
+    reminderLeadDays: 7,
+    dueSoonWindowDays: 30,
+    showChartsOnDetail: false,
+  });
+  assert.equal(s.reminderLeadDays, 7);
+  assert.equal(s.dueSoonWindowDays, 30);
+  assert.equal(s.showChartsOnDetail, false);
 });

@@ -199,7 +199,9 @@ export default function TradeDetailScreen() {
     isClosed ? trade.sellAt ?? Date.now() : Date.now()
   );
   const countdown =
-    !isClosed && !isWatching ? getSellCountdown(trade.estimatedSellAt) : null;
+    !isClosed && !isWatching
+      ? getSellCountdown(trade.estimatedSellAt, Date.now(), settings.dueSoonWindowDays)
+      : null;
   const holdProgress =
     !isClosed && !isWatching
       ? computeHoldProgress(trade.buyAt, trade.estimatedSellAt)
@@ -759,7 +761,9 @@ export default function TradeDetailScreen() {
         </View>
 
         {/* Interactive Price Chart with Buy & Target Pins */}
-        <StockPriceChart trade={trade} refreshNonce={refreshNonce} />
+        {settings.showChartsOnDetail && (
+          <StockPriceChart trade={trade} refreshNonce={refreshNonce} />
+        )}
 
         {/* Why I Bought */}
         <View
@@ -842,7 +846,11 @@ export default function TradeDetailScreen() {
                   Sell-date alert & Radar tracking
                 </Text>
                 <Text style={[styles.switchSub, { color: c.textSecondary }]}>
-                  Local reminder on {formatDateShort(trade.estimatedSellAt)}
+                  {settings.reminderLeadDays === 0
+                    ? `Local reminder on ${formatDateShort(trade.estimatedSellAt)}`
+                    : `Reminds ${settings.reminderLeadDays}d before ${formatDateShort(
+                        trade.estimatedSellAt
+                      )}`}
                 </Text>
               </View>
               <AppSwitch
