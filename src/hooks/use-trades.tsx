@@ -2,6 +2,7 @@ import React, { createContext, useCallback, useContext, useEffect, useState } fr
 
 import {
   closeTrade,
+  convertWatchlistTrade,
   createTrade,
   deleteTrade,
   ensureRecoveredFromSafeCopy,
@@ -20,6 +21,7 @@ import {
 } from '@/services/notifications';
 import type {
   CloseTradeInput,
+  ConvertWatchlistInput,
   CreateTradeInput,
   QuoteSnapshot,
   Trade,
@@ -38,6 +40,7 @@ interface DeletedSnapshot {
 interface TradesContextValue {
   trades: Trade[];
   openTrades: Trade[];
+  watchingTrades: Trade[];
   closedTrades: Trade[];
   quotes: Record<string, QuoteSnapshot>;
   loading: boolean;
@@ -48,6 +51,10 @@ interface TradesContextValue {
   addTrade: (input: CreateTradeInput) => Promise<Trade>;
   editTrade: (id: string, patch: UpdateTradeInput) => Promise<Trade | null>;
   markTradeClosed: (id: string, input: CloseTradeInput) => Promise<Trade | null>;
+  convertWatchlistToHolding: (
+    id: string,
+    input: ConvertWatchlistInput
+  ) => Promise<Trade | null>;
   reopenClosedTrade: (id: string) => Promise<Trade | null>;
   removeTrade: (id: string) => Promise<void>;
   undoLastDelete: () => Promise<void>;
@@ -72,14 +79,18 @@ export function TradesProvider({ children }: { children: React.ReactNode }) {
   const [lastDeleted, setLastDeleted] = useState<DeletedSnapshot | null>(null);
 
   const loadQuotesForTrades = useCallback(async (items: Trade[], force = false) => {
-    const openSymbols = Array.from(
-      new Set(items.filter((t) => t.status === 'open').map((t) => t.symbol))
+    const activeSymbols = Array.from(
+      new Set(
+        items
+          .filter((t) => t.status === 'open' || t.status === 'watching')
+          .map((t) => t.symbol)
+      )
     );
-    if (openSymbols.length === 0) return;
+    if (activeSymbols.length === 0) return;
 
     setQuotesLoading(true);
     try {
-      const latest = await fetchQuotes(openSymbols, force);
+      const latest = await fetchQuotes(activeSymbols, force);
       setQuotes((prev) => ({ ...prev, ...latest }));
     } finally {
       setQuotesLoading(false);
@@ -110,7 +121,7 @@ export function TradesProvider({ children }: { children: React.ReactNode }) {
     const created = await createTrade(input);
 
     let finalTrade = created;
-    if (created.reminderEnabled) {
+    if (created.status === 'open' && created.reminderEnabled) {
       const reminderId = await scheduleSellReminder({
         tradeId: created.id,
         symbol: created.symbol,
@@ -184,6 +195,32 @@ export function TradesProvider({ children }: { children: React.ReactNode }) {
       return closed;
     },
     [trades]
+  );
+
+  const convertWatchlistToHolding = useCallback(
+    async (id: string, input: ConvertWatchlistInput): Promise<Trade | null> => {
+      const existing = trades.find((t) => t.id === id);
+      let reminderId: string | null = null;
+      if (existing && input.reminderEnabled) {
+        reminderId = await scheduleSellReminder({
+          tradeId: id,
+          symbol: existing.symbol,
+          buyPrice: input.buyPrice,
+          buyReason: existing.buyReason,
+          estimatedSellAt: input.estimatedSellAt,
+          reminderHour: settings.reminderHour,
+        });
+      }
+      const converted = await convertWatchlistTrade(id, {
+        ...input,
+        reminderId,
+      });
+      if (converted) {
+        setTrades((prev) => prev.map((t) => (t.id === id ? converted : t)));
+      }
+      return converted;
+    },
+    [trades, settings.reminderHour]
   );
 
   const reopenClosedTrade = useCallback(async (id: string): Promise<Trade | null> => {
@@ -350,6 +387,10 @@ export function TradesProvider({ children }: { children: React.ReactNode }) {
     .filter((t) => t.status === 'open')
     .sort((a, b) => a.estimatedSellAt - b.estimatedSellAt);
 
+  const watchingTrades = trades
+    .filter((t) => t.status === 'watching')
+    .sort((a, b) => b.createdAt - a.createdAt);
+
   const closedTrades = trades
     .filter((t) => t.status === 'closed')
     .sort((a, b) => (b.sellAt ?? b.updatedAt) - (a.sellAt ?? a.updatedAt));
@@ -359,6 +400,7 @@ export function TradesProvider({ children }: { children: React.ReactNode }) {
       value={{
         trades,
         openTrades,
+        watchingTrades,
         closedTrades,
         quotes,
         loading,
@@ -369,6 +411,7 @@ export function TradesProvider({ children }: { children: React.ReactNode }) {
         addTrade,
         editTrade,
         markTradeClosed,
+        convertWatchlistToHolding,
         reopenClosedTrade,
         removeTrade,
         undoLastDelete,

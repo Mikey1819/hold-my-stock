@@ -53,6 +53,7 @@ import {
   formatRelativeTime,
 } from '@/utils/format';
 import {
+  addMonths,
   calculateAveragedPosition,
   calculatePnl,
   getDaysHeld,
@@ -69,6 +70,7 @@ export default function TradeDetailScreen() {
     quotes,
     editTrade,
     markTradeClosed,
+    convertWatchlistToHolding,
     reopenClosedTrade,
     removeTrade,
   } = useTrades();
@@ -122,6 +124,19 @@ export default function TradeDetailScreen() {
   const [syncingTranchePrice, setSyncingTranchePrice] = useState(false);
   const [trancheSyncHint, setTrancheSyncHint] = useState<string | null>(null);
 
+  // Convert Watchlist -> Holding Modal
+  const [convertVisible, setConvertVisible] = useState(false);
+  const [convBuyAt, setConvBuyAt] = useState<number>(Date.now());
+  const [convPriceText, setConvPriceText] = useState('');
+  const [convMarketPrice, setConvMarketPrice] = useState<number | null>(null);
+  const [convSharesText, setConvSharesText] = useState('');
+  const [convSellAt, setConvSellAt] = useState<number>(() =>
+    addMonths(Date.now(), 6)
+  );
+  const [convRemind, setConvRemind] = useState(true);
+  const [syncingConvPrice, setSyncingConvPrice] = useState(false);
+  const [convSyncHint, setConvSyncHint] = useState<string | null>(null);
+
   const loadStockDetails = useCallback(
     async (force = false) => {
       if (!trade) return;
@@ -129,7 +144,7 @@ export default function TradeDetailScreen() {
       try {
         const [notesList, quoteRes, extEvents, stockNews] = await Promise.all([
           listTradeNotes(trade.id),
-          trade.status === 'open'
+          trade.status !== 'closed'
             ? fetchQuote(trade.symbol, force).catch(() => null)
             : Promise.resolve(null),
           fetchStockUpcomingEvents(trade.symbol, force).catch(() => []),
@@ -167,21 +182,28 @@ export default function TradeDetailScreen() {
   }
 
   const isClosed = trade.status === 'closed';
+  const isWatching = trade.status === 'watching';
   const activeQuote = liveQuote ?? quotes[trade.symbol] ?? null;
   const comparePrice = isClosed ? trade.sellPrice : activeQuote?.price ?? null;
   const pnl =
-    comparePrice !== null
+    !isWatching && comparePrice !== null
       ? calculatePnl(trade.buyPrice, comparePrice, trade.shares)
+      : null;
+  const entryGapPct =
+    isWatching && comparePrice !== null && trade.buyPrice > 0
+      ? ((comparePrice - trade.buyPrice) / trade.buyPrice) * 100
       : null;
   const isUp = pnl ? pnl.changePercent >= 0 : true;
   const daysHeld = getDaysHeld(
     trade.buyAt,
     isClosed ? trade.sellAt ?? Date.now() : Date.now()
   );
-  const countdown = !isClosed ? getSellCountdown(trade.estimatedSellAt) : null;
-  const holdProgress = !isClosed
-    ? computeHoldProgress(trade.buyAt, trade.estimatedSellAt)
-    : null;
+  const countdown =
+    !isClosed && !isWatching ? getSellCountdown(trade.estimatedSellAt) : null;
+  const holdProgress =
+    !isClosed && !isWatching
+      ? computeHoldProgress(trade.buyAt, trade.estimatedSellAt)
+      : null;
 
   const notify = (title: string, msg: string) => {
     if (Platform.OS === 'web' && typeof window !== 'undefined' && window.alert) {
@@ -368,6 +390,68 @@ export default function TradeDetailScreen() {
     setAddSharesVisible(false);
   };
 
+  const openConvertModal = () => {
+    const now = Date.now();
+    setConvBuyAt(now);
+    const initialPrice = activeQuote ? activeQuote.price : trade.buyPrice;
+    setConvPriceText(initialPrice.toFixed(2));
+    setConvMarketPrice(activeQuote ? activeQuote.price : null);
+    setConvSharesText('');
+    setConvSellAt(addMonths(now, settings.defaultSellHorizonMonths));
+    setConvRemind(settings.defaultReminderEnabled);
+    setConvSyncHint(activeQuote ? 'Pre-filled with latest US quote' : null);
+    setConvertVisible(true);
+  };
+
+  const handleSyncConvPrice = async (targetMs: number = convBuyAt) => {
+    setSyncingConvPrice(true);
+    setConvSyncHint(null);
+    try {
+      const res = await fetchPriceAtTimestamp(trade.symbol, targetMs);
+      setConvPriceText(res.price.toFixed(2));
+      setConvMarketPrice(res.price);
+      setConvSyncHint(`Synced · ${res.note}`);
+    } catch {
+      setConvSyncHint('Could not fetch price — enter your fill price manually.');
+    } finally {
+      setSyncingConvPrice(false);
+    }
+  };
+
+  const handleConfirmConvert = async () => {
+    const fill = parseFloat(convPriceText.replace(/,/g, '.'));
+    if (!Number.isFinite(fill) || fill <= 0) {
+      notify('Enter buy price', 'Please enter a valid fill price in USD.');
+      return;
+    }
+    const sh = convSharesText.trim()
+      ? parseFloat(convSharesText.replace(/,/g, '.'))
+      : null;
+    if (sh !== null && (!Number.isFinite(sh) || sh <= 0)) {
+      notify('Invalid shares', 'Shares must be positive (or leave blank).');
+      return;
+    }
+
+    const noteText = `Bought from Watchlist @ ${formatCurrency(fill)}${
+      sh ? ` (${sh} sh)` : ''
+    } on ${formatDateTime(convBuyAt)} (target entry was ${formatCurrency(
+      trade.buyPrice
+    )})`;
+    const createdNote = await addTradeNote(trade.id, noteText);
+    setNotes((prev) => [createdNote, ...prev]);
+
+    await convertWatchlistToHolding(trade.id, {
+      buyAt: convBuyAt,
+      buyPrice: fill,
+      marketPriceAtBuy: convMarketPrice,
+      priceSource: convMarketPrice !== null && Math.abs(convMarketPrice - fill) < 0.01 ? 'auto_live' : 'manual',
+      shares: sh,
+      estimatedSellAt: convSellAt,
+      reminderEnabled: convRemind,
+    });
+    setConvertVisible(false);
+  };
+
   const handleToggleReminder = async (enabled: boolean) => {
     await editTrade(trade.id, { reminderEnabled: enabled });
   };
@@ -475,7 +559,9 @@ export default function TradeDetailScreen() {
     <>
       <Stack.Screen
         options={{
-          title: `${trade.symbol} · ${isClosed ? 'Closed' : 'Holding'}`,
+          title: `${trade.symbol} · ${
+            isClosed ? 'Closed' : isWatching ? 'Watching' : 'Holding'
+          }`,
           headerLeft: !router.canGoBack()
             ? () => (
                 <Pressable
@@ -525,7 +611,26 @@ export default function TradeDetailScreen() {
                 <Text style={[styles.priceBig, { color: c.text }]}>
                   {formatCurrency(comparePrice)}
                 </Text>
-                {pnl && (
+                {isWatching && entryGapPct !== null ? (
+                  <View
+                    style={[
+                      styles.pnlPill,
+                      {
+                        backgroundColor:
+                          entryGapPct <= 0 ? c.profitBg : c.surfaceAlt,
+                      },
+                    ]}>
+                    <Text
+                      style={[
+                        styles.pnlPillText,
+                        { color: entryGapPct <= 0 ? c.profit : c.textSecondary },
+                      ]}>
+                      {entryGapPct <= 0
+                        ? `In buy zone (${formatPercent(entryGapPct)})`
+                        : `${formatPercent(entryGapPct)} above entry`}
+                    </Text>
+                  </View>
+                ) : pnl ? (
                   <View
                     style={[
                       styles.pnlPill,
@@ -544,7 +649,7 @@ export default function TradeDetailScreen() {
                         : ''}
                     </Text>
                   </View>
-                )}
+                ) : null}
               </View>
             )}
           </View>
@@ -553,12 +658,13 @@ export default function TradeDetailScreen() {
           <View style={[styles.grid, { borderTopColor: c.border }]}>
             <View style={styles.gridItem}>
               <Text style={[styles.metaLabel, { color: c.textMuted }]}>
-                BUY PRICE
+                {isWatching ? 'TARGET ENTRY' : 'BUY PRICE'}
               </Text>
               <Text style={[styles.metaVal, { color: c.text }]}>
                 {formatCurrency(trade.buyPrice)}
               </Text>
-              {trade.marketPriceAtBuy !== null &&
+              {!isWatching &&
+                trade.marketPriceAtBuy !== null &&
                 Math.abs(trade.marketPriceAtBuy - trade.buyPrice) >= 0.01 && (
                   <Text style={[styles.metaSub, { color: c.textSecondary }]}>
                     Market: {formatCurrency(trade.marketPriceAtBuy)}
@@ -568,14 +674,18 @@ export default function TradeDetailScreen() {
 
             <View style={styles.gridItem}>
               <Text style={[styles.metaLabel, { color: c.textMuted }]}>
-                BUY TIME
+                {isWatching ? 'WATCHING SINCE' : 'BUY TIME'}
               </Text>
               <Text style={[styles.metaVal, { color: c.text }]}>
-                {formatDateTime(trade.buyAt)}
+                {isWatching
+                  ? formatDateShort(trade.createdAt)
+                  : formatDateTime(trade.buyAt)}
               </Text>
-              <Text style={[styles.metaSub, { color: c.textSecondary }]}>
-                Held {daysHeld} {daysHeld === 1 ? 'day' : 'days'}
-              </Text>
+              {!isWatching && (
+                <Text style={[styles.metaSub, { color: c.textSecondary }]}>
+                  Held {daysHeld} {daysHeld === 1 ? 'day' : 'days'}
+                </Text>
+              )}
             </View>
 
             {trade.shares !== null && (
@@ -659,7 +769,7 @@ export default function TradeDetailScreen() {
           ]}>
           <View style={styles.cardHeader}>
             <Text style={[styles.sectionLabel, { color: c.accent }]}>
-              WHY I BOUGHT
+              {isWatching ? "WHY I'M WATCHING" : 'WHY I BOUGHT'}
             </Text>
             {!isClosed && (
               <Pressable onPress={openEditModal}>
@@ -757,7 +867,16 @@ export default function TradeDetailScreen() {
 
         {/* Actions */}
         <View style={styles.actionRow}>
-          {!isClosed ? (
+          {isWatching ? (
+            <Pressable
+              onPress={openConvertModal}
+              style={[styles.primaryAction, { backgroundColor: c.accent }]}>
+              <Ionicons name="checkmark-circle-outline" size={18} color={c.accentText} />
+              <Text style={[styles.primaryActionText, { color: c.accentText }]}>
+                Mark as Bought
+              </Text>
+            </Pressable>
+          ) : !isClosed ? (
             <>
               <Pressable
                 onPress={openAddSharesModal}
@@ -1180,6 +1299,153 @@ export default function TradeDetailScreen() {
                   style={[styles.modalConfirm, { backgroundColor: c.accent }]}>
                   <Text style={{ color: c.accentText, fontWeight: '800' }}>
                     Add Shares
+                  </Text>
+                </Pressable>
+              </View>
+            </View>
+          </ScrollView>
+        </View>
+      </Modal>
+
+      {/* Convert Watchlist -> Holding Modal */}
+      <Modal
+        visible={convertVisible}
+        transparent
+        animationType="slide"
+        onRequestClose={() => setConvertVisible(false)}>
+        <View style={styles.modalBackdrop}>
+          <ScrollView
+            contentContainerStyle={{ justifyContent: 'center', flexGrow: 1 }}
+            keyboardShouldPersistTaps="handled">
+            <View
+              style={[
+                styles.modalCard,
+                { backgroundColor: c.surface, borderColor: c.border },
+              ]}>
+              <Text style={[styles.modalTitle, { color: c.text }]}>
+                Mark {trade.symbol} as Bought
+              </Text>
+
+              <View style={styles.syncLabelRow}>
+                <Text style={[styles.fieldLabel, { color: c.textSecondary }]}>
+                  Buy Date & Time
+                </Text>
+                <Pressable
+                  onPress={() => void handleSyncConvPrice(convBuyAt)}
+                  disabled={syncingConvPrice}
+                  style={[styles.syncPill, { backgroundColor: c.accentSoft }]}>
+                  {syncingConvPrice ? (
+                    <ActivityIndicator size="small" color={c.accent} />
+                  ) : (
+                    <>
+                      <Ionicons name="refresh" size={12} color={c.accent} />
+                      <Text style={[styles.syncPillText, { color: c.accent }]}>
+                        Sync price
+                      </Text>
+                    </>
+                  )}
+                </Pressable>
+              </View>
+              <DateTimeField
+                valueMs={convBuyAt}
+                onChange={(ms) => {
+                  const clamped = Math.min(ms, Date.now());
+                  setConvBuyAt(clamped);
+                  void handleSyncConvPrice(clamped);
+                }}
+                includeTime
+                maximumDate={new Date()}
+              />
+
+              <View style={styles.twoColModalRow}>
+                <View style={{ flex: 1 }}>
+                  <Text style={[styles.fieldLabel, { color: c.textSecondary, marginTop: 10 }]}>
+                    Actual Fill Price (USD) *
+                  </Text>
+                  <TextInput
+                    value={convPriceText}
+                    onChangeText={setConvPriceText}
+                    keyboardType="decimal-pad"
+                    placeholder="0.00"
+                    placeholderTextColor={c.textMuted}
+                    style={[
+                      styles.modalInput,
+                      {
+                        backgroundColor: c.surfaceAlt,
+                        borderColor: c.border,
+                        color: c.text,
+                      },
+                    ]}
+                  />
+                </View>
+
+                <View style={{ flex: 1 }}>
+                  <Text style={[styles.fieldLabel, { color: c.textSecondary, marginTop: 10 }]}>
+                    Shares (optional)
+                  </Text>
+                  <TextInput
+                    value={convSharesText}
+                    onChangeText={setConvSharesText}
+                    keyboardType="decimal-pad"
+                    placeholder="e.g. 5"
+                    placeholderTextColor={c.textMuted}
+                    style={[
+                      styles.modalInput,
+                      {
+                        backgroundColor: c.surfaceAlt,
+                        borderColor: c.border,
+                        color: c.text,
+                      },
+                    ]}
+                  />
+                </View>
+              </View>
+
+              {convSyncHint && (
+                <Text style={[styles.syncHintText, { color: c.accent }]}>
+                  {convSyncHint}
+                </Text>
+              )}
+
+              <Text style={[styles.fieldLabel, { color: c.textSecondary, marginTop: 10 }]}>
+                Estimated Sell Date
+              </Text>
+              <DateTimeField
+                valueMs={convSellAt}
+                onChange={setConvSellAt}
+                includeTime={false}
+                minimumDate={new Date()}
+              />
+
+              <View style={[styles.switchRow, { borderTopColor: c.border, marginTop: 10 }]}>
+                <View style={{ flex: 1 }}>
+                  <Text style={[styles.switchTitle, { color: c.text }]}>
+                    Sell-date alert
+                  </Text>
+                  <Text style={[styles.switchSub, { color: c.textSecondary }]}>
+                    Remind me on {formatDateShort(convSellAt)}
+                  </Text>
+                </View>
+                <AppSwitch
+                  value={convRemind}
+                  onValueChange={setConvRemind}
+                  accessibilityLabel="Sell-date alert"
+                />
+              </View>
+
+              <View style={styles.modalActions}>
+                <Pressable
+                  onPress={() => setConvertVisible(false)}
+                  style={styles.modalCancel}>
+                  <Text style={{ color: c.textSecondary, fontWeight: '700' }}>
+                    Cancel
+                  </Text>
+                </Pressable>
+                <Pressable
+                  onPress={handleConfirmConvert}
+                  style={[styles.modalConfirm, { backgroundColor: c.accent }]}>
+                  <Text style={{ color: c.accentText, fontWeight: '800' }}>
+                    Confirm Buy
                   </Text>
                 </Pressable>
               </View>

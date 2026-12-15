@@ -1,5 +1,5 @@
 export type PriceSource = 'auto_live' | 'auto_intraday' | 'auto_daily' | 'manual';
-export type TradeStatus = 'open' | 'closed';
+export type TradeStatus = 'open' | 'watching' | 'closed';
 
 export interface Trade {
   id: string;
@@ -42,6 +42,17 @@ export interface CreateTradeInput {
   exitCondition: string | null;
   reminderEnabled: boolean;
   reminderId?: string | null;
+  status?: 'open' | 'watching';
+}
+
+export interface ConvertWatchlistInput {
+  buyAt: number;
+  buyPrice: number;
+  marketPriceAtBuy: number | null;
+  priceSource: PriceSource;
+  shares: number | null;
+  estimatedSellAt: number;
+  reminderEnabled: boolean;
 }
 
 export interface UpdateTradeInput {

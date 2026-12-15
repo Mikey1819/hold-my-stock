@@ -25,22 +25,30 @@ export function TradeCard({ trade, quote, onPress }: TradeCardProps) {
   const { settings, fontScale } = useSettings();
   const hideAmounts = settings.hideAmounts;
   const isClosed = trade.status === 'closed';
+  const isWatching = trade.status === 'watching';
   const comparePrice = isClosed ? trade.sellPrice : quote?.price;
   const pnl =
-    comparePrice !== null && comparePrice !== undefined
+    !isWatching && comparePrice !== null && comparePrice !== undefined
       ? calculatePnl(trade.buyPrice, comparePrice, trade.shares)
       : null;
+
+  const entryGapPct =
+    isWatching && comparePrice !== null && comparePrice !== undefined && trade.buyPrice > 0
+      ? ((comparePrice - trade.buyPrice) / trade.buyPrice) * 100
+      : null;
+  const inBuyZone = entryGapPct !== null && entryGapPct <= 0;
 
   const isUp = pnl !== null ? pnl.changePercent >= 0 : true;
   const pnlColor = isUp ? c.profit : c.loss;
   const pnlBg = isUp ? c.profitBg : c.lossBg;
 
-  const countdown = !isClosed ? getSellCountdown(trade.estimatedSellAt) : null;
+  const countdown = !isClosed && !isWatching ? getSellCountdown(trade.estimatedSellAt) : null;
   const exitAdherence = isClosed ? getExitAdherence(trade) : null;
   const daysHeld = getDaysHeld(trade.buyAt, isClosed ? trade.sellAt ?? Date.now() : Date.now());
 
   const targetProgress =
     !isClosed &&
+    !isWatching &&
     trade.targetSellPrice !== null &&
     trade.targetSellPrice > trade.buyPrice &&
     comparePrice !== null &&
@@ -71,13 +79,19 @@ export function TradeCard({ trade, quote, onPress }: TradeCardProps) {
         <View style={styles.tickerWrap}>
           <View style={styles.tickerLine}>
             <Text style={[styles.symbol, { color: c.text }]}>{trade.symbol}</Text>
-            {trade.shares !== null && (
+            {isWatching ? (
+              <View style={[styles.shareChip, { backgroundColor: c.accentSoft }]}>
+                <Text style={[styles.shareChipText, { color: c.accent }]}>
+                  WATCHING
+                </Text>
+              </View>
+            ) : trade.shares !== null ? (
               <View style={[styles.shareChip, { backgroundColor: c.surfaceAlt }]}>
                 <Text style={[styles.shareChipText, { color: c.textSecondary }]}>
                   {hideAmounts ? '•• sh' : `${trade.shares} sh`}
                 </Text>
               </View>
-            )}
+            ) : null}
           </View>
           <Text
             numberOfLines={1}
@@ -92,7 +106,23 @@ export function TradeCard({ trade, quote, onPress }: TradeCardProps) {
               <Text style={[styles.currentPrice, { color: c.text }]}>
                 {formatCurrency(comparePrice)}
               </Text>
-              {pnl && (
+              {isWatching && entryGapPct !== null ? (
+                <View
+                  style={[
+                    styles.pnlBadge,
+                    { backgroundColor: inBuyZone ? c.profitBg : c.surfaceAlt },
+                  ]}>
+                  <Text
+                    style={[
+                      styles.pnlText,
+                      { color: inBuyZone ? c.profit : c.textSecondary },
+                    ]}>
+                    {inBuyZone
+                      ? `In buy zone (${formatPercent(entryGapPct)})`
+                      : `${formatPercent(entryGapPct)} vs entry`}
+                  </Text>
+                </View>
+              ) : pnl ? (
                 <View style={[styles.pnlBadge, { backgroundColor: pnlBg }]}>
                   <Text style={[styles.pnlText, { color: pnlColor }]}>
                     {formatPercent(pnl.changePercent)}
@@ -103,7 +133,7 @@ export function TradeCard({ trade, quote, onPress }: TradeCardProps) {
                       : ''}
                   </Text>
                 </View>
-              )}
+              ) : null}
             </>
           ) : (
             <Text style={[styles.mutedPrice, { color: c.textMuted }]}>
@@ -115,16 +145,25 @@ export function TradeCard({ trade, quote, onPress }: TradeCardProps) {
 
       {/* Buy Receipt Strip */}
       <View style={[styles.receiptRow, { borderColor: c.border }]}>
-        <Ionicons name="pricetag-outline" size={13} color={c.textSecondary} />
+        <Ionicons
+          name={isWatching ? 'bookmark-outline' : 'pricetag-outline'}
+          size={13}
+          color={c.textSecondary}
+        />
         <Text style={[styles.receiptText, { color: c.textSecondary }]}>
-          Bought <Text style={{ color: c.text, fontWeight: '700' }}>{formatCurrency(trade.buyPrice)}</Text>{' '}
-          · {formatDateTime(trade.buyAt)}
+          {isWatching ? 'Target entry ' : 'Bought '}
+          <Text style={{ color: c.text, fontWeight: '700' }}>
+            {formatCurrency(trade.buyPrice)}
+          </Text>{' '}
+          · {isWatching ? `Added ${formatDateShort(trade.createdAt)}` : formatDateTime(trade.buyAt)}
         </Text>
       </View>
 
       {/* Why I Bought Box */}
       <View style={[styles.reasonBox, { backgroundColor: c.surfaceAlt }]}>
-        <Text style={[styles.reasonLabel, { color: c.accent }]}>WHY I BOUGHT</Text>
+        <Text style={[styles.reasonLabel, { color: c.accent }]}>
+          {isWatching ? "WHY I'M WATCHING" : 'WHY I BOUGHT'}
+        </Text>
         <Text
           numberOfLines={2}
           style={[
@@ -181,9 +220,21 @@ export function TradeCard({ trade, quote, onPress }: TradeCardProps) {
         </View>
       )}
 
-      {/* Footer: Countdown / Sell Plan OR Closed Outcome */}
+      {/* Footer: Countdown / Watchlist / Closed Outcome */}
       <View style={styles.footerRow}>
-        {!isClosed && countdown ? (
+        {isWatching ? (
+          <>
+            <View style={[styles.countdownPill, { backgroundColor: c.accentSoft }]}>
+              <Ionicons name="radio-outline" size={13} color={c.accent} />
+              <Text style={[styles.countdownText, { color: c.accent }]}>
+                Radar tracking news & events
+              </Text>
+            </View>
+            <Text style={[styles.daysHeld, { color: c.accent }]}>
+              Tap to buy →
+            </Text>
+          </>
+        ) : !isClosed && countdown ? (
           <>
             <View
               style={[

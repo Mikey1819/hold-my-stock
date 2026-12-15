@@ -22,7 +22,7 @@ const VALID_PRICE_SOURCES = new Set<PriceSource>([
   'manual',
 ]);
 
-const VALID_STATUSES = new Set<TradeStatus>(['open', 'closed']);
+const VALID_STATUSES = new Set<TradeStatus>(['open', 'watching', 'closed']);
 
 export function serializeBackup(
   trades: Trade[],

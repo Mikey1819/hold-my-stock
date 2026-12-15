@@ -11,7 +11,7 @@ import {
   TextInput,
   View,
 } from 'react-native';
-import { useRouter } from 'expo-router';
+import { useLocalSearchParams, useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 
 import { AppSwitch } from '@/components/AppSwitch';
@@ -44,7 +44,21 @@ export default function LogBuyScreen() {
   const c = usePalette();
   const { settings } = useSettings();
   const router = useRouter();
+  const params = useLocalSearchParams<{ mode?: string }>();
   const { addTrade } = useTrades();
+
+  const [entryMode, setEntryMode] = useState<'open' | 'watching'>(
+    params.mode === 'watching' ? 'watching' : 'open'
+  );
+  const isWatching = entryMode === 'watching';
+
+  useEffect(() => {
+    if (params.mode === 'watching') {
+      setEntryMode('watching');
+    } else if (params.mode === 'open') {
+      setEntryMode('open');
+    }
+  }, [params.mode]);
 
   // Stock search & selection
   const [query, setQuery] = useState('');
@@ -245,10 +259,16 @@ export default function LogBuyScreen() {
       return;
     }
     if (!Number.isFinite(parsedBuyPrice) || parsedBuyPrice <= 0) {
-      Alert.alert('Enter buy price', 'Please provide a valid buy price in USD.');
+      Alert.alert(
+        isWatching ? 'Enter target entry price' : 'Enter buy price',
+        isWatching
+          ? 'Please provide a valid target entry price in USD.'
+          : 'Please provide a valid buy price in USD.'
+      );
       return;
     }
     if (
+      !isWatching &&
       parsedShares !== null &&
       (!Number.isFinite(parsedShares) || parsedShares <= 0)
     ) {
@@ -257,8 +277,8 @@ export default function LogBuyScreen() {
     }
     if (!buyReason.trim()) {
       Alert.alert(
-        'Why did you buy it?',
-        'Write down your reason before hindsight kicks in!'
+        isWatching ? 'Why are you watching it?' : 'Why did you buy it?',
+        'Write down your thesis before hindsight kicks in!'
       );
       return;
     }
@@ -279,11 +299,11 @@ export default function LogBuyScreen() {
       const created = await addTrade({
         symbol: finalSymbol,
         companyName: selectedStock?.name || finalSymbol,
-        buyAt,
+        buyAt: isWatching ? Date.now() : buyAt,
         buyPrice: parsedBuyPrice,
         marketPriceAtBuy: priceLookup?.price ?? null,
         priceSource,
-        shares: parsedShares,
+        shares: isWatching ? null : parsedShares,
         buyReason: buyReason.trim(),
         thesisTags: selectedTags,
         estimatedSellAt,
@@ -291,6 +311,7 @@ export default function LogBuyScreen() {
         targetSellPrice: parsedTarget,
         exitCondition: exitCondition.trim() || null,
         reminderEnabled,
+        status: entryMode,
       });
 
       resetForm();
@@ -322,6 +343,57 @@ export default function LogBuyScreen() {
         style={{ flex: 1 }}
         contentContainerStyle={styles.content}
         keyboardShouldPersistTaps="handled">
+        {/* Mode Switcher: Bought Stock vs Watchlist Idea */}
+        <View
+          style={[
+            styles.modeSwitchWrap,
+            { backgroundColor: c.surface, borderColor: c.border },
+          ]}>
+          <Pressable
+            onPress={() => setEntryMode('open')}
+            style={[
+              styles.modeBtn,
+              {
+                backgroundColor: !isWatching ? c.accent : 'transparent',
+              },
+            ]}>
+            <Ionicons
+              name="briefcase-outline"
+              size={15}
+              color={!isWatching ? c.accentText : c.textSecondary}
+            />
+            <Text
+              style={[
+                styles.modeBtnText,
+                { color: !isWatching ? c.accentText : c.textSecondary },
+              ]}>
+              Bought Stock
+            </Text>
+          </Pressable>
+
+          <Pressable
+            onPress={() => setEntryMode('watching')}
+            style={[
+              styles.modeBtn,
+              {
+                backgroundColor: isWatching ? c.accent : 'transparent',
+              },
+            ]}>
+            <Ionicons
+              name="bookmark-outline"
+              size={15}
+              color={isWatching ? c.accentText : c.textSecondary}
+            />
+            <Text
+              style={[
+                styles.modeBtnText,
+                { color: isWatching ? c.accentText : c.textSecondary },
+              ]}>
+              Watchlist Idea
+            </Text>
+          </Pressable>
+        </View>
+
         {/* 1. Stock Ticker Picker */}
         <View
           style={[
@@ -455,7 +527,7 @@ export default function LogBuyScreen() {
           )}
         </View>
 
-        {/* 2. Buy Time <-> Price Auto-Linking */}
+        {/* 2. Buy Time <-> Price Auto-Linking (or Target Entry for Watchlist) */}
         <View
           style={[
             styles.sectionCard,
@@ -463,40 +535,46 @@ export default function LogBuyScreen() {
           ]}>
           <View style={styles.sectionHeaderRow}>
             <Text style={[styles.stepLabel, { color: c.accent }]}>
-              2. BUY TIME & LINKED PRICE
+              {isWatching
+                ? '2. TARGET ENTRY PRICE'
+                : '2. BUY TIME & LINKED PRICE'}
             </Text>
-            <View style={styles.shortcutRow}>
-              {[
-                { label: 'Now', days: 0 },
-                { label: '1D ago', days: 1 },
-                { label: '1W ago', days: 7 },
-              ].map((s) => (
-                <Pressable
-                  key={s.label}
-                  onPress={() => applyBuyTimeShortcut(s.days)}
-                  style={[
-                    styles.tinyChip,
-                    { backgroundColor: c.surfaceAlt, borderColor: c.border },
-                  ]}>
-                  <Text style={[styles.tinyChipText, { color: c.textSecondary }]}>
-                    {s.label}
-                  </Text>
-                </Pressable>
-              ))}
-            </View>
+            {!isWatching && (
+              <View style={styles.shortcutRow}>
+                {[
+                  { label: 'Now', days: 0 },
+                  { label: '1D ago', days: 1 },
+                  { label: '1W ago', days: 7 },
+                ].map((s) => (
+                  <Pressable
+                    key={s.label}
+                    onPress={() => applyBuyTimeShortcut(s.days)}
+                    style={[
+                      styles.tinyChip,
+                      { backgroundColor: c.surfaceAlt, borderColor: c.border },
+                    ]}>
+                    <Text style={[styles.tinyChipText, { color: c.textSecondary }]}>
+                      {s.label}
+                    </Text>
+                  </Pressable>
+                ))}
+              </View>
+            )}
           </View>
 
-          <DateTimeField
-            valueMs={buyAt}
-            onChange={handleBuyAtChange}
-            includeTime
-            maximumDate={new Date()}
-          />
+          {!isWatching && (
+            <DateTimeField
+              valueMs={buyAt}
+              onChange={handleBuyAtChange}
+              includeTime
+              maximumDate={new Date()}
+            />
+          )}
 
           <View style={styles.twoColRow}>
             <View style={{ flex: 1.2 }}>
               <Text style={[styles.fieldLabel, { color: c.textSecondary }]}>
-                Buy Price (USD) *
+                {isWatching ? 'Target Entry Price (USD) *' : 'Buy Price (USD) *'}
               </Text>
               <View
                 style={[
@@ -520,25 +598,27 @@ export default function LogBuyScreen() {
               </View>
             </View>
 
-            <View style={{ flex: 0.9 }}>
-              <Text style={[styles.fieldLabel, { color: c.textSecondary }]}>
-                Shares (optional)
-              </Text>
-              <View
-                style={[
-                  styles.priceInputWrap,
-                  { backgroundColor: c.surfaceAlt, borderColor: c.border },
-                ]}>
-                <TextInput
-                  value={sharesText}
-                  onChangeText={setSharesText}
-                  placeholder="e.g. 10"
-                  placeholderTextColor={c.textMuted}
-                  keyboardType="decimal-pad"
-                  style={[styles.numInput, { color: c.text }]}
-                />
+            {!isWatching && (
+              <View style={{ flex: 0.9 }}>
+                <Text style={[styles.fieldLabel, { color: c.textSecondary }]}>
+                  Shares (optional)
+                </Text>
+                <View
+                  style={[
+                    styles.priceInputWrap,
+                    { backgroundColor: c.surfaceAlt, borderColor: c.border },
+                  ]}>
+                  <TextInput
+                    value={sharesText}
+                    onChangeText={setSharesText}
+                    placeholder="e.g. 10"
+                    placeholderTextColor={c.textMuted}
+                    keyboardType="decimal-pad"
+                    style={[styles.numInput, { color: c.text }]}
+                  />
+                </View>
               </View>
-            </View>
+            )}
           </View>
 
           {/* Price <-> Time Link Status Banner */}
@@ -599,7 +679,9 @@ export default function LogBuyScreen() {
             { backgroundColor: c.surface, borderColor: c.border },
           ]}>
           <Text style={[styles.stepLabel, { color: c.accent }]}>
-            3. WHY ARE YOU BUYING THIS? *
+            {isWatching
+              ? '3. WHY ARE YOU WATCHING THIS? *'
+              : '3. WHY ARE YOU BUYING THIS? *'}
           </Text>
           <TextInput
             value={buyReason}
@@ -653,7 +735,9 @@ export default function LogBuyScreen() {
             { backgroundColor: c.surface, borderColor: c.border },
           ]}>
           <Text style={[styles.stepLabel, { color: c.accent }]}>
-            4. ESTIMATED SELL TIME *
+            {isWatching
+              ? '4. PLANNED HOLD HORIZON (ONCE BOUGHT)'
+              : '4. ESTIMATED SELL TIME *'}
           </Text>
 
           {upcomingPreview && (
@@ -816,9 +900,13 @@ export default function LogBuyScreen() {
             <ActivityIndicator color={c.accentText} />
           ) : (
             <>
-              <Ionicons name="checkmark-circle-outline" size={20} color={c.accentText} />
+              <Ionicons
+                name={isWatching ? 'bookmark-outline' : 'checkmark-circle-outline'}
+                size={20}
+                color={c.accentText}
+              />
               <Text style={[styles.saveBtnText, { color: c.accentText }]}>
-                Hold My Stock
+                {isWatching ? 'Save to Watchlist' : 'Hold My Stock'}
               </Text>
             </>
           )}
@@ -1079,5 +1167,25 @@ const styles = StyleSheet.create({
     fontSize: 11,
     fontWeight: '700',
     marginTop: 4,
+  },
+  modeSwitchWrap: {
+    flexDirection: 'row',
+    borderRadius: 12,
+    borderWidth: 1,
+    padding: 4,
+    gap: 4,
+  },
+  modeBtn: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    paddingVertical: 9,
+    borderRadius: 9,
+  },
+  modeBtnText: {
+    fontSize: 13,
+    fontWeight: '800',
   },
 });

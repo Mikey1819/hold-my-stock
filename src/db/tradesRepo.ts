@@ -1,5 +1,6 @@
 import type {
   CloseTradeInput,
+  ConvertWatchlistInput,
   CreateTradeInput,
   PriceSource,
   Trade,
@@ -243,7 +244,7 @@ export async function createTrade(input: CreateTradeInput): Promise<Trade> {
     exitCondition: input.exitCondition?.trim() || null,
     reminderEnabled: input.reminderEnabled,
     reminderId: input.reminderId ?? null,
-    status: 'open',
+    status: input.status ?? 'open',
     sellAt: null,
     sellPrice: null,
     sellReflection: null,
@@ -362,6 +363,42 @@ export async function reopenTrade(id: string): Promise<Trade | null> {
     status: 'open',
     sellAt: null,
     sellPrice: null,
+    updatedAt: Date.now(),
+  };
+
+  if (isWebFallback()) {
+    const all = readWebStore<Trade>(WEB_TRADES_KEY);
+    const idx = all.findIndex((t) => t.id === id);
+    if (idx >= 0) {
+      all[idx] = updated;
+      writeWebStore(WEB_TRADES_KEY, all);
+    }
+  } else {
+    await upsertTradeRow(updated);
+  }
+
+  void syncShadowCopy();
+  return updated;
+}
+
+export async function convertWatchlistTrade(
+  id: string,
+  input: ConvertWatchlistInput & { reminderId?: string | null }
+): Promise<Trade | null> {
+  const existing = await getTradeById(id);
+  if (!existing) return null;
+
+  const updated: Trade = {
+    ...existing,
+    status: 'open',
+    buyAt: input.buyAt,
+    buyPrice: input.buyPrice,
+    marketPriceAtBuy: input.marketPriceAtBuy,
+    priceSource: input.priceSource,
+    shares: input.shares,
+    estimatedSellAt: input.estimatedSellAt,
+    reminderEnabled: input.reminderEnabled,
+    reminderId: input.reminderId ?? null,
     updatedAt: Date.now(),
   };
 

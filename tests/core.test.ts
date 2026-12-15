@@ -467,3 +467,48 @@ test('calculateAveragedPosition computes exact weighted cost basis on averaging 
   assert.equal(calculateAveragedPosition(0, 100, 5, 110), null);
   assert.equal(calculateAveragedPosition(5, 100, -2, 110), null);
 });
+
+test('watchlist status persists through backup and tracks external Radar events without sell milestone', () => {
+  const now = Date.UTC(2026, 11, 16, 0, 0, 0);
+  const watchItem: Trade = {
+    id: 'w1',
+    symbol: 'AMZN',
+    companyName: 'Amazon.com, Inc.',
+    buyAt: now,
+    buyPrice: 215,
+    marketPriceAtBuy: 225,
+    priceSource: 'manual',
+    shares: null,
+    buyReason: 'Waiting for pullback to 215 before AWS earnings',
+    thesisTags: ['Dip Buy'],
+    estimatedSellAt: now + 180 * DAY_MS,
+    estimatedSellLabel: '6 months',
+    targetSellPrice: 270,
+    exitCondition: null,
+    reminderEnabled: true,
+    reminderId: null,
+    status: 'watching',
+    sellAt: null,
+    sellPrice: null,
+    sellReflection: null,
+    createdAt: now,
+    updatedAt: now,
+  };
+
+  const json = serializeBackup([watchItem], [], now);
+  const parsed = parseBackupPayload(json);
+  assert.equal(parsed.trades.length, 1);
+  assert.equal(parsed.trades[0].status, 'watching');
+
+  const earnEvent: StockEvent = {
+    id: 'earn_AMZN',
+    symbol: 'AMZN',
+    kind: 'earnings',
+    title: 'AMZN Earnings Report',
+    dateMs: now + 30 * DAY_MS,
+    dateDisplay: 'Jan 15, 2027',
+  };
+  const unified = buildUnifiedEventsForTrades([watchItem], { AMZN: [earnEvent] }, now);
+  assert.equal(unified.length, 1);
+  assert.equal(unified[0].kind, 'earnings');
+});

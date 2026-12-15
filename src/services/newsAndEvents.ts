@@ -317,7 +317,9 @@ export async function fetchStockUpcomingEvents(
 }
 
 export function getTrackedTradesForRadar(trades: Trade[]): Trade[] {
-  return trades.filter((t) => t.status === 'open' || t.reminderEnabled);
+  return trades.filter(
+    (t) => t.status === 'open' || t.status === 'watching' || t.reminderEnabled
+  );
 }
 
 export function buildUnifiedEventsForTrades(
@@ -333,6 +335,9 @@ export function buildUnifiedEventsForTrades(
 
   for (const trade of tracked) {
     const sym = trade.symbol.toUpperCase();
+    // Only open holdings generate planned-sell milestones; watching items still get earnings/dividend/news tracking
+    if (trade.status === 'watching') continue;
+
     const prev = earliestSellBySymbol.get(sym);
     if (prev === undefined || trade.estimatedSellAt < prev) {
       earliestSellBySymbol.set(sym, trade.estimatedSellAt);
