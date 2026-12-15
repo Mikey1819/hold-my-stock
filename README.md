@@ -1,56 +1,52 @@
-# Welcome to your Expo app 👋
+# HoldMyStock 📈
 
-This is an [Expo](https://expo.dev) project created with [`create-expo-app`](https://www.npmjs.com/package/create-expo-app).
+A local-first personal mobile app (**React Native + Expo + TypeScript + SQLite**) to record **why** you bought a US stock, automatically link your **buy price and timestamp** (editable to your exact fill), set your **estimated sell time** with reminders, and monitor **related stock news & upcoming events** (earnings + dividends) for every stock you hold.
 
-## Get started
+Zero backend. Zero paid API keys. All your trades and notes stay on your phone.
 
-1. Install dependencies
+## Features
 
-   ```bash
-   npm install
-   ```
+- **Linked Buy Price ↔ Buy Time:** Search any US stock (NYSE / NASDAQ / ETF), pick when you bought it (`Now`, `1D ago`, `1W ago`, or any exact date/time), and HoldMyStock auto-fills the market price for that timestamp (live quote, `1m` / `15m` / `60m` intraday candles, or daily close with day Low–High range). Edit anytime to your exact broker fill or tap **Sync** to re-link.
+- **Why I Bought + Estimated Sell Time:** Write down your thesis before hindsight kicks in, tag it, set a planned sell date (`1M`/`3M`/`6M`/`1Y`/`2Y` or custom date), optional target price (with live upside % & progress bar), invalidation rule, and local sell-date reminder.
+- **News & Upcoming Events Radar:** Tracks every open position and alert-enabled stock in one feed — combining **upcoming earnings dates** (with consensus EPS & BMO/AMC timing), **ex-dividend / payout dates**, your **planned sell dates**, and **latest ticker-specific headlines**. Flags events that occur *before* your planned sell date and lets you set 1-day-before alerts.
+- **Holdings, Check-In Notes & History:** Search/filter/sort holdings, log check-in updates while holding, copy thesis receipts, undo accidental deletes, close trades with post-mortem reflections, or reopen closed positions.
+- **Zero-Data-Loss Updates & Backup:**
+  - Fixed Android package ID (`com.personal.holdmystock`), consistent signing key (`DEBUG_KEYSTORE`), and unified monotonic `versionCode` (minutes since 2026-01-01) so GitHub Release APKs and PC APKs **always install directly over the existing app and keep all SQLite data**.
+  - Forward-only SQLite migrations (`PRAGMA user_version`) + automatic second private safe copy (`holdmystock-safe-copy.json`) + 1-tap JSON Backup/Restore (safe Merge or Replace) and CSV export.
 
-2. Start the app
+## Download on Android Phone (No PC Needed)
 
-   ```bash
-   npx expo start
-   ```
+Every push to `main` automatically runs typecheck + unit tests, builds a signed release APK, verifies upgrade compatibility against the previous release, and publishes **HoldMyStock.apk** to **GitHub Releases**:
 
-In the output, you'll find options to open the app in a
+1. On your Android phone, open `https://github.com/Mikey1819/hold-my-stock/releases/latest` (or tap **Shield icon → Check for Update** inside the app).
+2. Tap **HoldMyStock.apk** to download and install directly over your current version — all your existing trades and notes stay intact.
 
-- [development build](https://docs.expo.dev/develop/development-builds/introduction/)
-- [Android emulator](https://docs.expo.dev/workflow/android-studio-emulator/)
-- [iOS simulator](https://docs.expo.dev/workflow/ios-simulator/)
-- [Expo Go](https://expo.dev/go), a limited sandbox for trying out app development with Expo
+### One-Time GitHub Secret Setup (Same Key as My-Ledger)
 
-You can start developing by editing the files inside the **src/app** directory. This project uses [file-based routing](https://docs.expo.dev/router/introduction).
+To let GitHub Actions sign with your exact PC keystore so updates never conflict:
 
-## Get a fresh project
-
-When you're ready, run:
-
-```bash
-npm run reset-project
+```powershell
+# Copies your existing Android debug keystore (base64) to your clipboard
+[Convert]::ToBase64String([IO.File]::ReadAllBytes("$env:USERPROFILE\.android\debug.keystore")) | Set-Clipboard
 ```
 
-This command will move the starter code to the **example** directory and create a blank **src/app** directory where you can start developing.
+Then in GitHub → **Settings → Secrets and variables → Actions → New repository secret**:
+- Name: `DEBUG_KEYSTORE`
+- Value: paste from clipboard
 
-### Other setup steps
+## Local Preview & Development
 
-- To set up ESLint for linting, run `npx expo lint`, or follow our guide on ["Using ESLint and Prettier"](https://docs.expo.dev/guides/using-eslint/)
-- If you'd like to set up unit testing, follow our guide on ["Unit Testing with Jest"](https://docs.expo.dev/develop/unit-testing/)
-- Learn more about the TypeScript setup in this template in our guide on ["Using TypeScript"](https://docs.expo.dev/guides/typescript/)
+```powershell
+# Run in browser (live side-panel preview with local Yahoo/Nasdaq proxy)
+npm run preview:build
+npm run preview
+# Open http://localhost:8090
 
-## Learn more
+# Or run on your phone via Expo Go
+npx expo start
 
-To learn more about developing your project with Expo, look at the following resources:
-
-- [Expo documentation](https://docs.expo.dev/): Learn fundamentals, or go into advanced topics with our [guides](https://docs.expo.dev/guides).
-- [Learn Expo tutorial](https://docs.expo.dev/tutorial/introduction/): Follow a step-by-step tutorial where you'll create a project that runs on Android, iOS, and the web.
-
-## Join the community
-
-Join our community of developers creating universal apps.
-
-- [Expo on GitHub](https://github.com/expo/expo): View our open source platform and contribute.
-- [Discord community](https://chat.expo.dev): Chat with Expo users and ask questions.
+# Verify typecheck, unit tests, and live US market data endpoints
+npm run typecheck
+npm test
+npm run smoke:market
+```

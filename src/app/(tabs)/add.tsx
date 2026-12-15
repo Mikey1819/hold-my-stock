@@ -1,0 +1,1076 @@
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  ActivityIndicator,
+  Alert,
+  KeyboardAvoidingView,
+  Platform,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Switch,
+  Text,
+  TextInput,
+  View,
+} from 'react-native';
+import { useRouter } from 'expo-router';
+import { Ionicons } from '@expo/vector-icons';
+
+import { DateTimeField } from '@/components/DateTimeField';
+import { usePalette } from '@/hooks/use-palette';
+import { useTrades } from '@/hooks/use-trades';
+import { fetchPriceAtTimestamp, searchUsStocks } from '@/services/marketData';
+import { fetchStockUpcomingEvents } from '@/services/newsAndEvents';
+import {
+  DEFAULT_THESIS_TAGS,
+  type HistoricalPriceLookup,
+  type PriceSource,
+  SELL_HORIZON_PRESETS,
+  type StockEvent,
+  type StockSearchResult,
+} from '@/types/trade';
+import { formatCurrency, formatDateShort, formatPercent } from '@/utils/format';
+import { addMonths } from '@/utils/pricing';
+
+const POPULAR_TICKERS: StockSearchResult[] = [
+  { symbol: 'AAPL', name: 'Apple Inc.', exchange: 'NASDAQ', type: 'EQUITY' },
+  { symbol: 'NVDA', name: 'NVIDIA Corporation', exchange: 'NASDAQ', type: 'EQUITY' },
+  { symbol: 'MSFT', name: 'Microsoft Corporation', exchange: 'NASDAQ', type: 'EQUITY' },
+  { symbol: 'AMZN', name: 'Amazon.com, Inc.', exchange: 'NASDAQ', type: 'EQUITY' },
+  { symbol: 'TSLA', name: 'Tesla, Inc.', exchange: 'NASDAQ', type: 'EQUITY' },
+  { symbol: 'SPY', name: 'SPDR S&P 500 ETF Trust', exchange: 'NYSEArca', type: 'ETF' },
+];
+
+export default function LogBuyScreen() {
+  const c = usePalette();
+  const router = useRouter();
+  const { addTrade } = useTrades();
+
+  // Stock search & selection
+  const [query, setQuery] = useState('');
+  const [searchResults, setSearchResults] = useState<StockSearchResult[]>([]);
+  const [searching, setSearching] = useState(false);
+  const [selectedStock, setSelectedStock] = useState<StockSearchResult | null>(null);
+  const searchSeqRef = useRef(0);
+
+  // Linked Buy Date/Time <-> Price
+  const [buyAt, setBuyAt] = useState<number>(() => Date.now());
+  const [buyPriceText, setBuyPriceText] = useState('');
+  const [manualPriceOverride, setManualPriceOverride] = useState(false);
+  const [priceLookup, setPriceLookup] = useState<HistoricalPriceLookup | null>(null);
+  const [priceLoading, setPriceLoading] = useState(false);
+  const [priceError, setPriceError] = useState<string | null>(null);
+  const [upcomingPreview, setUpcomingPreview] = useState<StockEvent | null>(null);
+  const lookupSeqRef = useRef(0);
+
+  // Position & Thesis
+  const [sharesText, setSharesText] = useState('');
+  const [buyReason, setBuyReason] = useState('');
+  const [selectedTags, setSelectedTags] = useState<string[]>([]);
+
+  // Estimated Sell Time & Exit Plan
+  const [estimatedSellAt, setEstimatedSellAt] = useState<number>(() =>
+    addMonths(Date.now(), 6)
+  );
+  const [activePreset, setActivePreset] = useState<string | null>('6M');
+  const [sellLabel, setSellLabel] = useState('6 months');
+  const [targetPriceText, setTargetPriceText] = useState('');
+  const [exitCondition, setExitCondition] = useState('');
+  const [reminderEnabled, setReminderEnabled] = useState(true);
+
+  const [saving, setSaving] = useState(false);
+
+  // Debounced US stock autocomplete
+  useEffect(() => {
+    const trimmed = query.trim();
+    if (!trimmed || (selectedStock && trimmed.toUpperCase() === selectedStock.symbol)) {
+      setSearchResults([]);
+      setSearching(false);
+      return;
+    }
+
+    const seq = ++searchSeqRef.current;
+    const timer = setTimeout(async () => {
+      setSearching(true);
+      try {
+        const res = await searchUsStocks(trimmed);
+        if (seq === searchSeqRef.current) {
+          setSearchResults(res);
+        }
+      } catch {
+        if (seq === searchSeqRef.current) {
+          setSearchResults([]);
+        }
+      } finally {
+        if (seq === searchSeqRef.current) {
+          setSearching(false);
+        }
+      }
+    }, 280);
+
+    return () => clearTimeout(timer);
+  }, [query, selectedStock]);
+
+  // Core price <-> timestamp lookup
+  const runPriceLookup = useCallback(async (symbol: string, timestampMs: number) => {
+    const seq = ++lookupSeqRef.current;
+    setPriceLoading(true);
+    setPriceError(null);
+    try {
+      const result = await fetchPriceAtTimestamp(symbol, timestampMs);
+      if (seq !== lookupSeqRef.current) return;
+      setPriceLookup(result);
+      setBuyPriceText(result.price.toFixed(2));
+      setManualPriceOverride(false);
+    } catch {
+      if (seq !== lookupSeqRef.current) return;
+      setPriceError('Could not fetch price for this time — enter your fill price manually.');
+    } finally {
+      if (seq === lookupSeqRef.current) {
+        setPriceLoading(false);
+      }
+    }
+  }, []);
+
+  const handleSelectStock = (stock: StockSearchResult) => {
+    setSelectedStock(stock);
+    setQuery(stock.symbol);
+    setSearchResults([]);
+    setManualPriceOverride(false);
+    setUpcomingPreview(null);
+    void runPriceLookup(stock.symbol, buyAt);
+    void fetchStockUpcomingEvents(stock.symbol, false)
+      .then((evs) => setUpcomingPreview(evs[0] ?? null))
+      .catch(() => {});
+  };
+
+  const handleBuyAtChange = (nextMs: number) => {
+    const clamped = Math.min(nextMs, Date.now());
+    setBuyAt(clamped);
+    if (selectedStock && !manualPriceOverride) {
+      void runPriceLookup(selectedStock.symbol, clamped);
+    }
+  };
+
+  const applyBuyTimeShortcut = (offsetDays: number) => {
+    const nextMs =
+      offsetDays === 0
+        ? Date.now()
+        : Date.now() - offsetDays * 24 * 60 * 60 * 1000;
+    handleBuyAtChange(nextMs);
+  };
+
+  const handlePriceManualEdit = (val: string) => {
+    setBuyPriceText(val);
+    setManualPriceOverride(true);
+  };
+
+  const handleResyncPrice = () => {
+    if (!selectedStock) return;
+    setManualPriceOverride(false);
+    void runPriceLookup(selectedStock.symbol, buyAt);
+  };
+
+  const toggleTag = (tag: string) => {
+    setSelectedTags((prev) =>
+      prev.includes(tag) ? prev.filter((t) => t !== tag) : [...prev, tag]
+    );
+  };
+
+  const selectSellPreset = (preset: (typeof SELL_HORIZON_PRESETS)[number]) => {
+    const base = Math.max(buyAt, Date.now());
+    setEstimatedSellAt(addMonths(base, preset.months));
+    setActivePreset(preset.label);
+    setSellLabel(preset.fullLabel);
+  };
+
+  const resetForm = () => {
+    const now = Date.now();
+    setQuery('');
+    setSelectedStock(null);
+    setSearchResults([]);
+    setBuyAt(now);
+    setBuyPriceText('');
+    setManualPriceOverride(false);
+    setPriceLookup(null);
+    setPriceError(null);
+    setUpcomingPreview(null);
+    setSharesText('');
+    setBuyReason('');
+    setSelectedTags([]);
+    setEstimatedSellAt(addMonths(now, 6));
+    setActivePreset('6M');
+    setSellLabel('6 months');
+    setTargetPriceText('');
+    setExitCondition('');
+    setReminderEnabled(true);
+  };
+
+  const parsedBuyPrice = parseFloat(buyPriceText.replace(/,/g, '.'));
+  const parsedShares = sharesText.trim()
+    ? parseFloat(sharesText.replace(/,/g, '.'))
+    : null;
+  const parsedTarget = targetPriceText.trim()
+    ? parseFloat(targetPriceText.replace(/,/g, '.'))
+    : null;
+
+  const estimatedTotalCost =
+    Number.isFinite(parsedBuyPrice) &&
+    parsedBuyPrice > 0 &&
+    parsedShares !== null &&
+    Number.isFinite(parsedShares) &&
+    parsedShares > 0
+      ? parsedBuyPrice * parsedShares
+      : null;
+
+  const targetUpsidePct =
+    Number.isFinite(parsedBuyPrice) &&
+    parsedBuyPrice > 0 &&
+    parsedTarget !== null &&
+    Number.isFinite(parsedTarget) &&
+    parsedTarget > 0
+      ? ((parsedTarget - parsedBuyPrice) / parsedBuyPrice) * 100
+      : null;
+
+  const handleSave = async () => {
+    const finalSymbol = (selectedStock?.symbol || query.trim()).toUpperCase();
+    if (!finalSymbol || !/^[A-Z]{1,6}(?:[.-][A-Z])?$/.test(finalSymbol)) {
+      Alert.alert('Pick a US stock', 'Search and select a valid US ticker first.');
+      return;
+    }
+    if (!Number.isFinite(parsedBuyPrice) || parsedBuyPrice <= 0) {
+      Alert.alert('Enter buy price', 'Please provide a valid buy price in USD.');
+      return;
+    }
+    if (
+      parsedShares !== null &&
+      (!Number.isFinite(parsedShares) || parsedShares <= 0)
+    ) {
+      Alert.alert('Invalid shares', 'Shares must be a positive number (or leave blank).');
+      return;
+    }
+    if (!buyReason.trim()) {
+      Alert.alert(
+        'Why did you buy it?',
+        'Write down your reason before hindsight kicks in!'
+      );
+      return;
+    }
+    if (
+      parsedTarget !== null &&
+      (!Number.isFinite(parsedTarget) || parsedTarget <= 0)
+    ) {
+      Alert.alert('Invalid target price', 'Target sell price must be a positive number.');
+      return;
+    }
+
+    const priceSource: PriceSource = manualPriceOverride
+      ? 'manual'
+      : priceLookup?.source ?? 'manual';
+
+    setSaving(true);
+    try {
+      const created = await addTrade({
+        symbol: finalSymbol,
+        companyName: selectedStock?.name || finalSymbol,
+        buyAt,
+        buyPrice: parsedBuyPrice,
+        marketPriceAtBuy: priceLookup?.price ?? null,
+        priceSource,
+        shares: parsedShares,
+        buyReason: buyReason.trim(),
+        thesisTags: selectedTags,
+        estimatedSellAt,
+        estimatedSellLabel: sellLabel.trim() || null,
+        targetSellPrice: parsedTarget,
+        exitCondition: exitCondition.trim() || null,
+        reminderEnabled,
+      });
+
+      resetForm();
+      router.push({
+        pathname: '/trade/[id]',
+        params: { id: created.id },
+      });
+    } catch (err) {
+      Alert.alert(
+        'Could not save trade',
+        err instanceof Error ? err.message : 'Unexpected error saving trade.'
+      );
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const trimmedQueryUpper = query.trim().toUpperCase();
+  const showDirectTickerOption =
+    !selectedStock &&
+    /^[A-Z]{1,5}$/.test(trimmedQueryUpper) &&
+    !searchResults.some((r) => r.symbol === trimmedQueryUpper);
+
+  return (
+    <KeyboardAvoidingView
+      style={{ flex: 1, backgroundColor: c.bg }}
+      behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+      <ScrollView
+        style={{ flex: 1 }}
+        contentContainerStyle={styles.content}
+        keyboardShouldPersistTaps="handled">
+        {/* 1. Stock Ticker Picker */}
+        <View
+          style={[
+            styles.sectionCard,
+            { backgroundColor: c.surface, borderColor: c.border },
+          ]}>
+          <Text style={[styles.stepLabel, { color: c.accent }]}>
+            1. WHICH US STOCK?
+          </Text>
+          <View
+            style={[
+              styles.searchBox,
+              { backgroundColor: c.surfaceAlt, borderColor: c.border },
+            ]}>
+            <Ionicons name="search" size={18} color={c.textMuted} />
+            <TextInput
+              value={query}
+              onChangeText={(txt) => {
+                setQuery(txt);
+                if (selectedStock && txt.toUpperCase() !== selectedStock.symbol) {
+                  setSelectedStock(null);
+                }
+              }}
+              placeholder="Search ticker or company (e.g. AAPL, NVDA)"
+              placeholderTextColor={c.textMuted}
+              autoCapitalize="characters"
+              autoCorrect={false}
+              style={[styles.searchInput, { color: c.text }]}
+            />
+            {searching ? (
+              <ActivityIndicator size="small" color={c.accent} />
+            ) : query.length > 0 ? (
+              <Pressable
+                onPress={() => {
+                  setQuery('');
+                  setSelectedStock(null);
+                  setSearchResults([]);
+                  setPriceLookup(null);
+                  setBuyPriceText('');
+                }}>
+                <Ionicons name="close-circle" size={18} color={c.textMuted} />
+              </Pressable>
+            ) : null}
+          </View>
+
+          {selectedStock ? (
+            <View
+              style={[
+                styles.selectedPill,
+                { backgroundColor: c.accentSoft, borderColor: c.accent },
+              ]}>
+              <View style={{ flex: 1 }}>
+                <Text style={[styles.selectedSymbol, { color: c.accent }]}>
+                  {selectedStock.symbol} · {selectedStock.exchange}
+                </Text>
+                <Text
+                  numberOfLines={1}
+                  style={[styles.selectedName, { color: c.text }]}>
+                  {selectedStock.name}
+                </Text>
+              </View>
+              <Ionicons name="checkmark-circle" size={20} color={c.accent} />
+            </View>
+          ) : (
+            <>
+              {(searchResults.length > 0 || showDirectTickerOption) && (
+                <View
+                  style={[
+                    styles.dropdown,
+                    { backgroundColor: c.surface, borderColor: c.border },
+                  ]}>
+                  {searchResults.map((item) => (
+                    <Pressable
+                      key={item.symbol}
+                      onPress={() => handleSelectStock(item)}
+                      style={[
+                        styles.dropdownRow,
+                        { borderBottomColor: c.border },
+                      ]}>
+                      <View style={{ flex: 1 }}>
+                        <Text style={[styles.dropSym, { color: c.text }]}>
+                          {item.symbol}
+                        </Text>
+                        <Text
+                          numberOfLines={1}
+                          style={[styles.dropName, { color: c.textSecondary }]}>
+                          {item.name}
+                        </Text>
+                      </View>
+                      <Text style={[styles.dropExch, { color: c.textMuted }]}>
+                        {item.exchange}
+                      </Text>
+                    </Pressable>
+                  ))}
+                  {showDirectTickerOption && (
+                    <Pressable
+                      onPress={() =>
+                        handleSelectStock({
+                          symbol: trimmedQueryUpper,
+                          name: trimmedQueryUpper,
+                          exchange: 'US',
+                          type: 'EQUITY',
+                        })
+                      }
+                      style={styles.dropdownRow}>
+                      <Text style={[styles.dropSym, { color: c.accent }]}>
+                        Use ticker “{trimmedQueryUpper}”
+                      </Text>
+                    </Pressable>
+                  )}
+                </View>
+              )}
+
+              {/* Quick popular tickers */}
+              <View style={styles.quickRow}>
+                {POPULAR_TICKERS.map((stk) => (
+                  <Pressable
+                    key={stk.symbol}
+                    onPress={() => handleSelectStock(stk)}
+                    style={[
+                      styles.quickChip,
+                      { backgroundColor: c.surfaceAlt, borderColor: c.border },
+                    ]}>
+                    <Text style={[styles.quickChipText, { color: c.text }]}>
+                      {stk.symbol}
+                    </Text>
+                  </Pressable>
+                ))}
+              </View>
+            </>
+          )}
+        </View>
+
+        {/* 2. Buy Time <-> Price Auto-Linking */}
+        <View
+          style={[
+            styles.sectionCard,
+            { backgroundColor: c.surface, borderColor: c.border },
+          ]}>
+          <View style={styles.sectionHeaderRow}>
+            <Text style={[styles.stepLabel, { color: c.accent }]}>
+              2. BUY TIME & LINKED PRICE
+            </Text>
+            <View style={styles.shortcutRow}>
+              {[
+                { label: 'Now', days: 0 },
+                { label: '1D ago', days: 1 },
+                { label: '1W ago', days: 7 },
+              ].map((s) => (
+                <Pressable
+                  key={s.label}
+                  onPress={() => applyBuyTimeShortcut(s.days)}
+                  style={[
+                    styles.tinyChip,
+                    { backgroundColor: c.surfaceAlt, borderColor: c.border },
+                  ]}>
+                  <Text style={[styles.tinyChipText, { color: c.textSecondary }]}>
+                    {s.label}
+                  </Text>
+                </Pressable>
+              ))}
+            </View>
+          </View>
+
+          <DateTimeField
+            valueMs={buyAt}
+            onChange={handleBuyAtChange}
+            includeTime
+            maximumDate={new Date()}
+          />
+
+          <View style={styles.twoColRow}>
+            <View style={{ flex: 1.2 }}>
+              <Text style={[styles.fieldLabel, { color: c.textSecondary }]}>
+                Buy Price (USD) *
+              </Text>
+              <View
+                style={[
+                  styles.priceInputWrap,
+                  { backgroundColor: c.surfaceAlt, borderColor: c.border },
+                ]}>
+                <Text style={[styles.prefixDollar, { color: c.textMuted }]}>
+                  $
+                </Text>
+                <TextInput
+                  value={buyPriceText}
+                  onChangeText={handlePriceManualEdit}
+                  placeholder="0.00"
+                  placeholderTextColor={c.textMuted}
+                  keyboardType="decimal-pad"
+                  style={[styles.numInput, { color: c.text }]}
+                />
+                {priceLoading && (
+                  <ActivityIndicator size="small" color={c.accent} />
+                )}
+              </View>
+            </View>
+
+            <View style={{ flex: 0.9 }}>
+              <Text style={[styles.fieldLabel, { color: c.textSecondary }]}>
+                Shares (optional)
+              </Text>
+              <View
+                style={[
+                  styles.priceInputWrap,
+                  { backgroundColor: c.surfaceAlt, borderColor: c.border },
+                ]}>
+                <TextInput
+                  value={sharesText}
+                  onChangeText={setSharesText}
+                  placeholder="e.g. 10"
+                  placeholderTextColor={c.textMuted}
+                  keyboardType="decimal-pad"
+                  style={[styles.numInput, { color: c.text }]}
+                />
+              </View>
+            </View>
+          </View>
+
+          {/* Price <-> Time Link Status Banner */}
+          {priceError ? (
+            <Text style={[styles.statusHint, { color: c.warning }]}>
+              {priceError}
+            </Text>
+          ) : priceLookup ? (
+            <View style={styles.linkStatusRow}>
+              <View style={{ flex: 1, flexDirection: 'row', alignItems: 'center', gap: 5 }}>
+                <Ionicons
+                  name={manualPriceOverride ? 'create-outline' : 'link-outline'}
+                  size={14}
+                  color={manualPriceOverride ? c.warning : c.accent}
+                />
+                <Text
+                  style={[
+                    styles.statusHint,
+                    { color: manualPriceOverride ? c.textSecondary : c.accent },
+                  ]}>
+                  {manualPriceOverride
+                    ? `Manual fill · market was ${formatCurrency(priceLookup.price)}`
+                    : `Auto-linked · ${priceLookup.note}`}
+                </Text>
+              </View>
+
+              {manualPriceOverride && selectedStock && (
+                <Pressable
+                  onPress={handleResyncPrice}
+                  style={[styles.resyncBtn, { backgroundColor: c.accentSoft }]}>
+                  <Ionicons name="refresh" size={12} color={c.accent} />
+                  <Text style={[styles.resyncText, { color: c.accent }]}>
+                    Sync
+                  </Text>
+                </Pressable>
+              )}
+            </View>
+          ) : (
+            <Text style={[styles.statusHint, { color: c.textMuted }]}>
+              Pick a stock above — price automatically links to your selected buy date & time.
+            </Text>
+          )}
+
+          {estimatedTotalCost !== null && (
+            <Text style={[styles.costLine, { color: c.textSecondary }]}>
+              Position size:{' '}
+              <Text style={{ color: c.text, fontWeight: '700' }}>
+                {formatCurrency(estimatedTotalCost)}
+              </Text>
+            </Text>
+          )}
+        </View>
+
+        {/* 3. Why I Bought */}
+        <View
+          style={[
+            styles.sectionCard,
+            { backgroundColor: c.surface, borderColor: c.border },
+          ]}>
+          <Text style={[styles.stepLabel, { color: c.accent }]}>
+            3. WHY ARE YOU BUYING THIS? *
+          </Text>
+          <TextInput
+            value={buyReason}
+            onChangeText={setBuyReason}
+            placeholder="Write your honest reason before hindsight hits (e.g. data center demand accelerating, undervalued vs peers, post-earnings dip...)"
+            placeholderTextColor={c.textMuted}
+            multiline
+            numberOfLines={4}
+            textAlignVertical="top"
+            style={[
+              styles.textArea,
+              {
+                backgroundColor: c.surfaceAlt,
+                borderColor: c.border,
+                color: c.text,
+              },
+            ]}
+          />
+
+          <View style={styles.tagsWrap}>
+            {DEFAULT_THESIS_TAGS.map((tag) => {
+              const active = selectedTags.includes(tag);
+              return (
+                <Pressable
+                  key={tag}
+                  onPress={() => toggleTag(tag)}
+                  style={[
+                    styles.tagChip,
+                    {
+                      backgroundColor: active ? c.accent : c.surfaceAlt,
+                      borderColor: active ? c.accent : c.border,
+                    },
+                  ]}>
+                  <Text
+                    style={[
+                      styles.tagChipText,
+                      { color: active ? c.accentText : c.textSecondary },
+                    ]}>
+                    {tag}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </View>
+        </View>
+
+        {/* 4. Estimated Sell Time */}
+        <View
+          style={[
+            styles.sectionCard,
+            { backgroundColor: c.surface, borderColor: c.border },
+          ]}>
+          <Text style={[styles.stepLabel, { color: c.accent }]}>
+            4. ESTIMATED SELL TIME *
+          </Text>
+
+          {upcomingPreview && (
+            <View
+              style={[
+                styles.eventPreviewBanner,
+                { backgroundColor: c.earningsBg, borderColor: c.earnings },
+              ]}>
+              <Ionicons name="calendar" size={14} color={c.earnings} />
+              <Text style={[styles.eventPreviewText, { color: c.earnings }]}>
+                Heads up: {upcomingPreview.title} on {upcomingPreview.dateDisplay}
+                {upcomingPreview.subtitle ? ` (${upcomingPreview.subtitle})` : ''}
+              </Text>
+            </View>
+          )}
+
+          <View style={styles.presetsRow}>
+            {SELL_HORIZON_PRESETS.map((preset) => {
+              const active = activePreset === preset.label;
+              return (
+                <Pressable
+                  key={preset.label}
+                  onPress={() => selectSellPreset(preset)}
+                  style={[
+                    styles.presetBtn,
+                    {
+                      backgroundColor: active ? c.accent : c.surfaceAlt,
+                      borderColor: active ? c.accent : c.border,
+                    },
+                  ]}>
+                  <Text
+                    style={[
+                      styles.presetText,
+                      { color: active ? c.accentText : c.text },
+                    ]}>
+                    {preset.label}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </View>
+
+          <DateTimeField
+            valueMs={estimatedSellAt}
+            onChange={(ms) => {
+              setEstimatedSellAt(ms);
+              setActivePreset(null);
+              if (
+                SELL_HORIZON_PRESETS.some((p) => p.fullLabel === sellLabel)
+              ) {
+                setSellLabel(`Target ${formatDateShort(ms)}`);
+              }
+            }}
+            includeTime={false}
+            minimumDate={new Date()}
+          />
+
+          <View style={styles.twoColRow}>
+            <View style={{ flex: 1.2 }}>
+              <Text style={[styles.fieldLabel, { color: c.textSecondary }]}>
+                Timeline Note (optional)
+              </Text>
+              <TextInput
+                value={sellLabel}
+                onChangeText={setSellLabel}
+                placeholder="e.g. After Q2 earnings"
+                placeholderTextColor={c.textMuted}
+                style={[
+                  styles.singleInput,
+                  {
+                    backgroundColor: c.surfaceAlt,
+                    borderColor: c.border,
+                    color: c.text,
+                  },
+                ]}
+              />
+            </View>
+
+            <View style={{ flex: 0.9 }}>
+              <Text style={[styles.fieldLabel, { color: c.textSecondary }]}>
+                Target Price ($)
+              </Text>
+              <View
+                style={[
+                  styles.priceInputWrap,
+                  { backgroundColor: c.surfaceAlt, borderColor: c.border },
+                ]}>
+                <Text style={[styles.prefixDollar, { color: c.textMuted }]}>
+                  $
+                </Text>
+                <TextInput
+                  value={targetPriceText}
+                  onChangeText={setTargetPriceText}
+                  placeholder="Optional"
+                  placeholderTextColor={c.textMuted}
+                  keyboardType="decimal-pad"
+                  style={[styles.numInput, { color: c.text }]}
+                />
+              </View>
+              {targetUpsidePct !== null && (
+                <Text
+                  style={[
+                    styles.upsideHint,
+                    { color: targetUpsidePct >= 0 ? c.profit : c.loss },
+                  ]}>
+                  {formatPercent(targetUpsidePct)} vs buy price
+                </Text>
+              )}
+            </View>
+          </View>
+
+          <View>
+            <Text style={[styles.fieldLabel, { color: c.textSecondary }]}>
+              Exit / Invalidation Rule (optional)
+            </Text>
+            <TextInput
+              value={exitCondition}
+              onChangeText={setExitCondition}
+              placeholder="When would you admit the thesis is wrong and sell early?"
+              placeholderTextColor={c.textMuted}
+              style={[
+                styles.singleInput,
+                {
+                  backgroundColor: c.surfaceAlt,
+                  borderColor: c.border,
+                  color: c.text,
+                },
+              ]}
+            />
+          </View>
+
+          <View style={[styles.reminderRow, { borderTopColor: c.border }]}>
+            <View style={{ flex: 1 }}>
+              <Text style={[styles.reminderTitle, { color: c.text }]}>
+                Sell-date alert & News Radar
+              </Text>
+              <Text style={[styles.reminderSub, { color: c.textSecondary }]}>
+                Notify me on my estimated sell date and track news/events
+              </Text>
+            </View>
+            <Switch
+              value={reminderEnabled}
+              onValueChange={setReminderEnabled}
+              trackColor={{ false: c.border, true: c.accent }}
+            />
+          </View>
+        </View>
+
+        <Pressable
+          onPress={handleSave}
+          disabled={saving}
+          style={({ pressed }) => [
+            styles.saveBtn,
+            {
+              backgroundColor: c.accent,
+              opacity: saving || pressed ? 0.85 : 1,
+            },
+          ]}>
+          {saving ? (
+            <ActivityIndicator color={c.accentText} />
+          ) : (
+            <>
+              <Ionicons name="checkmark-circle-outline" size={20} color={c.accentText} />
+              <Text style={[styles.saveBtnText, { color: c.accentText }]}>
+                Hold My Stock
+              </Text>
+            </>
+          )}
+        </Pressable>
+      </ScrollView>
+    </KeyboardAvoidingView>
+  );
+}
+
+const styles = StyleSheet.create({
+  content: {
+    padding: 16,
+    paddingBottom: 42,
+    gap: 14,
+  },
+  sectionCard: {
+    borderRadius: 16,
+    borderWidth: 1,
+    padding: 15,
+    gap: 11,
+  },
+  stepLabel: {
+    fontSize: 11,
+    fontWeight: '800',
+    letterSpacing: 0.8,
+  },
+  sectionHeaderRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    gap: 8,
+  },
+  shortcutRow: {
+    flexDirection: 'row',
+    gap: 6,
+  },
+  tinyChip: {
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 7,
+    borderWidth: 1,
+  },
+  tinyChipText: {
+    fontSize: 11,
+    fontWeight: '700',
+  },
+  searchBox: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    borderRadius: 10,
+    borderWidth: 1,
+  },
+  searchInput: {
+    flex: 1,
+    fontSize: 15,
+    fontWeight: '600',
+  },
+  selectedPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    padding: 11,
+    borderRadius: 10,
+    borderWidth: 1,
+  },
+  selectedSymbol: {
+    fontSize: 14,
+    fontWeight: '800',
+  },
+  selectedName: {
+    fontSize: 13,
+    marginTop: 1,
+  },
+  dropdown: {
+    borderRadius: 10,
+    borderWidth: 1,
+    overflow: 'hidden',
+  },
+  dropdownRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    gap: 8,
+  },
+  dropSym: {
+    fontSize: 14,
+    fontWeight: '800',
+  },
+  dropName: {
+    fontSize: 12,
+  },
+  dropExch: {
+    fontSize: 11,
+    fontWeight: '600',
+  },
+  quickRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 7,
+  },
+  quickChip: {
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 8,
+    borderWidth: 1,
+  },
+  quickChipText: {
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  twoColRow: {
+    flexDirection: 'row',
+    gap: 10,
+  },
+  fieldLabel: {
+    fontSize: 12,
+    fontWeight: '600',
+    marginBottom: 5,
+  },
+  priceInputWrap: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 11,
+    borderRadius: 10,
+    borderWidth: 1,
+    height: 44,
+    gap: 4,
+  },
+  prefixDollar: {
+    fontSize: 15,
+    fontWeight: '700',
+  },
+  numInput: {
+    flex: 1,
+    fontSize: 16,
+    fontWeight: '700',
+  },
+  singleInput: {
+    borderRadius: 10,
+    borderWidth: 1,
+    paddingHorizontal: 12,
+    height: 44,
+    fontSize: 14,
+  },
+  linkStatusRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  statusHint: {
+    fontSize: 12,
+    lineHeight: 16,
+    flexShrink: 1,
+  },
+  resyncBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 9,
+    paddingVertical: 5,
+    borderRadius: 7,
+  },
+  resyncText: {
+    fontSize: 11,
+    fontWeight: '800',
+  },
+  costLine: {
+    fontSize: 12,
+  },
+  textArea: {
+    borderRadius: 10,
+    borderWidth: 1,
+    padding: 12,
+    minHeight: 96,
+    fontSize: 14,
+    lineHeight: 20,
+  },
+  tagsWrap: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 7,
+  },
+  tagChip: {
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 999,
+    borderWidth: 1,
+  },
+  tagChipText: {
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  presetsRow: {
+    flexDirection: 'row',
+    gap: 8,
+  },
+  presetBtn: {
+    flex: 1,
+    alignItems: 'center',
+    paddingVertical: 9,
+    borderRadius: 10,
+    borderWidth: 1,
+  },
+  presetText: {
+    fontSize: 13,
+    fontWeight: '800',
+  },
+  reminderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    paddingTop: 10,
+    borderTopWidth: StyleSheet.hairlineWidth,
+  },
+  reminderTitle: {
+    fontSize: 14,
+    fontWeight: '700',
+  },
+  reminderSub: {
+    fontSize: 12,
+    marginTop: 2,
+  },
+  saveBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    paddingVertical: 15,
+    borderRadius: 14,
+  },
+  saveBtnText: {
+    fontSize: 16,
+    fontWeight: '800',
+  },
+  eventPreviewBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 7,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+    borderRadius: 9,
+    borderWidth: StyleSheet.hairlineWidth,
+  },
+  eventPreviewText: {
+    fontSize: 12,
+    fontWeight: '700',
+    flex: 1,
+    lineHeight: 16,
+  },
+  upsideHint: {
+    fontSize: 11,
+    fontWeight: '700',
+    marginTop: 4,
+  },
+});

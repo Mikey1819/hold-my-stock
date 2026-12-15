@@ -1,0 +1,393 @@
+import React from 'react';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
+
+import { usePalette } from '@/hooks/use-palette';
+import type { QuoteSnapshot, Trade } from '@/types/trade';
+import {
+  formatCurrency,
+  formatDateShort,
+  formatDateTime,
+  formatPercent,
+} from '@/utils/format';
+import { calculatePnl, getDaysHeld, getSellCountdown } from '@/utils/pricing';
+
+interface TradeCardProps {
+  trade: Trade;
+  quote?: QuoteSnapshot;
+  onPress: () => void;
+}
+
+export function TradeCard({ trade, quote, onPress }: TradeCardProps) {
+  const c = usePalette();
+  const isClosed = trade.status === 'closed';
+  const comparePrice = isClosed ? trade.sellPrice : quote?.price;
+  const pnl =
+    comparePrice !== null && comparePrice !== undefined
+      ? calculatePnl(trade.buyPrice, comparePrice, trade.shares)
+      : null;
+
+  const isUp = pnl !== null ? pnl.changePercent >= 0 : true;
+  const pnlColor = isUp ? c.profit : c.loss;
+  const pnlBg = isUp ? c.profitBg : c.lossBg;
+
+  const countdown = !isClosed ? getSellCountdown(trade.estimatedSellAt) : null;
+  const daysHeld = getDaysHeld(trade.buyAt, isClosed ? trade.sellAt ?? Date.now() : Date.now());
+
+  const targetProgress =
+    !isClosed &&
+    trade.targetSellPrice !== null &&
+    trade.targetSellPrice > trade.buyPrice &&
+    comparePrice !== null &&
+    comparePrice !== undefined
+      ? Math.max(
+          0,
+          Math.min(
+            1,
+            (comparePrice - trade.buyPrice) /
+              (trade.targetSellPrice - trade.buyPrice)
+          )
+        )
+      : null;
+
+  return (
+    <Pressable
+      onPress={onPress}
+      style={({ pressed }) => [
+        styles.card,
+        {
+          backgroundColor: c.surface,
+          borderColor: c.border,
+          opacity: pressed ? 0.88 : 1,
+        },
+      ]}>
+      {/* Top Row: Ticker + Live/Exit Price & P/L */}
+      <View style={styles.topRow}>
+        <View style={styles.tickerWrap}>
+          <View style={styles.tickerLine}>
+            <Text style={[styles.symbol, { color: c.text }]}>{trade.symbol}</Text>
+            {trade.shares !== null && (
+              <View style={[styles.shareChip, { backgroundColor: c.surfaceAlt }]}>
+                <Text style={[styles.shareChipText, { color: c.textSecondary }]}>
+                  {trade.shares} sh
+                </Text>
+              </View>
+            )}
+          </View>
+          <Text
+            numberOfLines={1}
+            style={[styles.company, { color: c.textSecondary }]}>
+            {trade.companyName}
+          </Text>
+        </View>
+
+        <View style={styles.priceWrap}>
+          {comparePrice !== null && comparePrice !== undefined ? (
+            <>
+              <Text style={[styles.currentPrice, { color: c.text }]}>
+                {formatCurrency(comparePrice)}
+              </Text>
+              {pnl && (
+                <View style={[styles.pnlBadge, { backgroundColor: pnlBg }]}>
+                  <Text style={[styles.pnlText, { color: pnlColor }]}>
+                    {formatPercent(pnl.changePercent)}
+                    {pnl.dollarPnl !== null
+                      ? ` (${formatCurrency(pnl.dollarPnl, true)})`
+                      : ''}
+                  </Text>
+                </View>
+              )}
+            </>
+          ) : (
+            <Text style={[styles.mutedPrice, { color: c.textMuted }]}>
+              Fetching...
+            </Text>
+          )}
+        </View>
+      </View>
+
+      {/* Buy Receipt Strip */}
+      <View style={[styles.receiptRow, { borderColor: c.border }]}>
+        <Ionicons name="pricetag-outline" size={13} color={c.textSecondary} />
+        <Text style={[styles.receiptText, { color: c.textSecondary }]}>
+          Bought <Text style={{ color: c.text, fontWeight: '700' }}>{formatCurrency(trade.buyPrice)}</Text>{' '}
+          · {formatDateTime(trade.buyAt)}
+        </Text>
+      </View>
+
+      {/* Why I Bought Box */}
+      <View style={[styles.reasonBox, { backgroundColor: c.surfaceAlt }]}>
+        <Text style={[styles.reasonLabel, { color: c.accent }]}>WHY I BOUGHT</Text>
+        <Text numberOfLines={2} style={[styles.reasonText, { color: c.text }]}>
+          {trade.buyReason}
+        </Text>
+        {trade.thesisTags.length > 0 && (
+          <View style={styles.tagsRow}>
+            {trade.thesisTags.slice(0, 3).map((tag) => (
+              <View
+                key={tag}
+                style={[styles.tagChip, { backgroundColor: c.surface, borderColor: c.border }]}>
+                <Text style={[styles.tagText, { color: c.textSecondary }]}>{tag}</Text>
+              </View>
+            ))}
+          </View>
+        )}
+      </View>
+
+      {/* Target Price Progress Bar */}
+      {targetProgress !== null && trade.targetSellPrice !== null && (
+        <View style={styles.targetWrap}>
+          <View style={styles.targetRow}>
+            <Text style={[styles.targetLabel, { color: c.textSecondary }]}>
+              Target {formatCurrency(trade.targetSellPrice)}
+            </Text>
+            <Text
+              style={[
+                styles.targetPct,
+                { color: targetProgress >= 1 ? c.profit : c.accent },
+              ]}>
+              {targetProgress >= 1
+                ? 'Target reached!'
+                : `${Math.round(targetProgress * 100)}% to target`}
+            </Text>
+          </View>
+          <View style={[styles.progressTrack, { backgroundColor: c.surfaceAlt }]}>
+            <View
+              style={[
+                styles.progressFill,
+                {
+                  width: `${Math.max(4, Math.round(targetProgress * 100))}%`,
+                  backgroundColor: targetProgress >= 1 ? c.profit : c.accent,
+                },
+              ]}
+            />
+          </View>
+        </View>
+      )}
+
+      {/* Footer: Countdown / Sell Plan OR Closed Outcome */}
+      <View style={styles.footerRow}>
+        {!isClosed && countdown ? (
+          <>
+            <View
+              style={[
+                styles.countdownPill,
+                {
+                  backgroundColor: countdown.isOverdue
+                    ? c.lossBg
+                    : countdown.isSoon
+                      ? c.warningBg
+                      : c.accentSoft,
+                },
+              ]}>
+              <Ionicons
+                name="hourglass-outline"
+                size={13}
+                color={
+                  countdown.isOverdue
+                    ? c.loss
+                    : countdown.isSoon
+                      ? c.warning
+                      : c.accent
+                }
+              />
+              <Text
+                style={[
+                  styles.countdownText,
+                  {
+                    color: countdown.isOverdue
+                      ? c.loss
+                      : countdown.isSoon
+                        ? c.warning
+                        : c.accent,
+                  },
+                ]}>
+                {countdown.label} · {formatDateShort(trade.estimatedSellAt)}
+              </Text>
+            </View>
+
+            <View style={styles.footerRight}>
+              {trade.reminderEnabled && (
+                <Ionicons
+                  name="notifications"
+                  size={15}
+                  color={c.accent}
+                  style={{ marginRight: 4 }}
+                />
+              )}
+              <Text style={[styles.daysHeld, { color: c.textMuted }]}>
+                Held {daysHeld}d
+              </Text>
+            </View>
+          </>
+        ) : (
+          <>
+            <Text style={[styles.closedMeta, { color: c.textSecondary }]}>
+              Sold {trade.sellAt ? formatDateShort(trade.sellAt) : ''} · Planned{' '}
+              {formatDateShort(trade.estimatedSellAt)}
+            </Text>
+            <Text style={[styles.daysHeld, { color: c.textMuted }]}>
+              Held {daysHeld}d
+            </Text>
+          </>
+        )}
+      </View>
+    </Pressable>
+  );
+}
+
+const styles = StyleSheet.create({
+  card: {
+    borderRadius: 16,
+    borderWidth: 1,
+    padding: 15,
+    marginBottom: 12,
+    gap: 10,
+  },
+  topRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'flex-start',
+    gap: 12,
+  },
+  tickerWrap: {
+    flex: 1,
+  },
+  tickerLine: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  symbol: {
+    fontSize: 19,
+    fontWeight: '800',
+    letterSpacing: 0.3,
+  },
+  shareChip: {
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+    borderRadius: 6,
+  },
+  shareChipText: {
+    fontSize: 11,
+    fontWeight: '600',
+  },
+  company: {
+    fontSize: 13,
+    marginTop: 2,
+  },
+  priceWrap: {
+    alignItems: 'flex-end',
+  },
+  currentPrice: {
+    fontSize: 17,
+    fontWeight: '800',
+  },
+  mutedPrice: {
+    fontSize: 13,
+  },
+  pnlBadge: {
+    marginTop: 4,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 7,
+  },
+  pnlText: {
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  receiptRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  receiptText: {
+    fontSize: 12,
+    flexShrink: 1,
+  },
+  reasonBox: {
+    borderRadius: 10,
+    padding: 10,
+    gap: 4,
+  },
+  reasonLabel: {
+    fontSize: 10,
+    fontWeight: '800',
+    letterSpacing: 0.8,
+  },
+  reasonText: {
+    fontSize: 14,
+    lineHeight: 19,
+  },
+  tagsRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 6,
+    marginTop: 4,
+  },
+  tagChip: {
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+    borderRadius: 999,
+    borderWidth: StyleSheet.hairlineWidth,
+  },
+  tagText: {
+    fontSize: 11,
+    fontWeight: '600',
+  },
+  footerRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  countdownPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 9,
+    paddingVertical: 4,
+    borderRadius: 8,
+  },
+  countdownText: {
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  footerRight: {
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  daysHeld: {
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  closedMeta: {
+    fontSize: 12,
+    flex: 1,
+  },
+  targetWrap: {
+    gap: 5,
+  },
+  targetRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+  },
+  targetLabel: {
+    fontSize: 11,
+    fontWeight: '600',
+  },
+  targetPct: {
+    fontSize: 11,
+    fontWeight: '700',
+  },
+  progressTrack: {
+    height: 5,
+    borderRadius: 999,
+    overflow: 'hidden',
+  },
+  progressFill: {
+    height: '100%',
+    borderRadius: 999,
+  },
+});

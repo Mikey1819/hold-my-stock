@@ -1,0 +1,597 @@
+import React, { useMemo, useState } from 'react';
+import {
+  ActivityIndicator,
+  FlatList,
+  Pressable,
+  RefreshControl,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+} from 'react-native';
+import { useRouter } from 'expo-router';
+import { Ionicons } from '@expo/vector-icons';
+
+import { TradeCard } from '@/components/TradeCard';
+import { usePalette } from '@/hooks/use-palette';
+import { useTrades } from '@/hooks/use-trades';
+import { formatCurrency, formatPercent } from '@/utils/format';
+import { calculatePnl, getSellCountdown } from '@/utils/pricing';
+
+type FilterMode = 'all' | 'due_soon' | 'green' | 'red' | 'alerts';
+type SortMode = 'sell_date' | 'best_pnl' | 'newest';
+
+const SORT_LABELS: Record<SortMode, string> = {
+  sell_date: 'Sell Date',
+  best_pnl: 'Best P/L',
+  newest: 'Newest',
+};
+
+export default function HoldingsScreen() {
+  const c = usePalette();
+  const router = useRouter();
+  const {
+    openTrades,
+    quotes,
+    loading,
+    quotesLoading,
+    lastDeleted,
+    refreshAll,
+    undoLastDelete,
+    clearLastDelete,
+    seedSamplePortfolio,
+  } = useTrades();
+
+  const [refreshing, setRefreshing] = useState(false);
+  const [seeding, setSeeding] = useState(false);
+  const [searchText, setSearchText] = useState('');
+  const [filterMode, setFilterMode] = useState<FilterMode>('all');
+  const [sortMode, setSortMode] = useState<SortMode>('sell_date');
+
+  const onRefresh = async () => {
+    setRefreshing(true);
+    try {
+      await refreshAll(true);
+    } finally {
+      setRefreshing(false);
+    }
+  };
+
+  const handleSeedSamples = async () => {
+    setSeeding(true);
+    try {
+      await seedSamplePortfolio();
+    } finally {
+      setSeeding(false);
+    }
+  };
+
+  const cycleSort = () => {
+    setSortMode((prev) =>
+      prev === 'sell_date' ? 'best_pnl' : prev === 'best_pnl' ? 'newest' : 'sell_date'
+    );
+  };
+
+  const summary = useMemo(() => {
+    let dueSoon = 0;
+    let totalCost = 0;
+    let totalValue = 0;
+    let avgPctSum = 0;
+    let avgPctCount = 0;
+
+    for (const t of openTrades) {
+      const cd = getSellCountdown(t.estimatedSellAt);
+      if (cd.isSoon) dueSoon += 1;
+
+      const q = quotes[t.symbol];
+      if (q) {
+        const pnl = calculatePnl(t.buyPrice, q.price, t.shares);
+        avgPctSum += pnl.changePercent;
+        avgPctCount += 1;
+        if (pnl.costBasis !== null && pnl.currentValue !== null) {
+          totalCost += pnl.costBasis;
+          totalValue += pnl.currentValue;
+        }
+      }
+    }
+
+    const totalDollarPnl = totalCost > 0 ? totalValue - totalCost : null;
+    const totalPctPnl =
+      totalCost > 0
+        ? ((totalValue - totalCost) / totalCost) * 100
+        : avgPctCount > 0
+          ? avgPctSum / avgPctCount
+          : null;
+
+    return {
+      dueSoon,
+      totalDollarPnl,
+      totalPctPnl,
+      hasWeightedCost: totalCost > 0,
+    };
+  }, [openTrades, quotes]);
+
+  const visibleTrades = useMemo(() => {
+    const qLower = searchText.trim().toLowerCase();
+
+    const filtered = openTrades.filter((t) => {
+      if (qLower) {
+        const haystack = [
+          t.symbol,
+          t.companyName,
+          t.buyReason,
+          ...t.thesisTags,
+          t.estimatedSellLabel ?? '',
+        ]
+          .join(' ')
+          .toLowerCase();
+        if (!haystack.includes(qLower)) return false;
+      }
+
+      if (filterMode === 'due_soon') {
+        return getSellCountdown(t.estimatedSellAt).isSoon;
+      }
+      if (filterMode === 'alerts') {
+        return t.reminderEnabled;
+      }
+      if (filterMode === 'green' || filterMode === 'red') {
+        const q = quotes[t.symbol];
+        if (!q) return false;
+        const pct = calculatePnl(t.buyPrice, q.price, t.shares).changePercent;
+        return filterMode === 'green' ? pct >= 0 : pct < 0;
+      }
+      return true;
+    });
+
+    return [...filtered].sort((a, b) => {
+      if (sortMode === 'newest') return b.buyAt - a.buyAt;
+      if (sortMode === 'best_pnl') {
+        const pa = quotes[a.symbol]
+          ? calculatePnl(a.buyPrice, quotes[a.symbol].price, a.shares).changePercent
+          : -9999;
+        const pb = quotes[b.symbol]
+          ? calculatePnl(b.buyPrice, quotes[b.symbol].price, b.shares).changePercent
+          : -9999;
+        return pb - pa;
+      }
+      return a.estimatedSellAt - b.estimatedSellAt;
+    });
+  }, [openTrades, quotes, searchText, filterMode, sortMode]);
+
+  if (loading) {
+    return (
+      <View style={[styles.center, { backgroundColor: c.bg }]}>
+        <ActivityIndicator size="large" color={c.accent} />
+      </View>
+    );
+  }
+
+  return (
+    <View style={[styles.container, { backgroundColor: c.bg }]}>
+      <FlatList
+        data={visibleTrades}
+        keyExtractor={(item) => item.id}
+        contentContainerStyle={styles.listContent}
+        refreshControl={
+          <RefreshControl
+            refreshing={refreshing}
+            onRefresh={onRefresh}
+            tintColor={c.accent}
+          />
+        }
+        ListHeaderComponent={
+          openTrades.length > 0 ? (
+            <View style={{ marginBottom: 12, gap: 10 }}>
+              {/* Summary cards */}
+              <View style={styles.summaryGrid}>
+                <View
+                  style={[
+                    styles.summaryCard,
+                    { backgroundColor: c.surface, borderColor: c.border },
+                  ]}>
+                  <Text style={[styles.summaryLabel, { color: c.textSecondary }]}>
+                    OPEN POSITIONS
+                  </Text>
+                  <Text style={[styles.summaryValue, { color: c.text }]}>
+                    {openTrades.length}
+                  </Text>
+                  <Text style={[styles.summarySub, { color: c.textMuted }]}>
+                    {summary.dueSoon > 0
+                      ? `${summary.dueSoon} due within 14d`
+                      : 'All within horizon'}
+                  </Text>
+                </View>
+
+                <View
+                  style={[
+                    styles.summaryCard,
+                    { backgroundColor: c.surface, borderColor: c.border },
+                  ]}>
+                  <View style={styles.summaryTopRow}>
+                    <Text style={[styles.summaryLabel, { color: c.textSecondary }]}>
+                      {summary.hasWeightedCost ? 'UNREALIZED P/L' : 'AVG RETURN'}
+                    </Text>
+                    {quotesLoading && (
+                      <ActivityIndicator size="small" color={c.accent} />
+                    )}
+                  </View>
+                  {summary.totalPctPnl !== null ? (
+                    <>
+                      <Text
+                        style={[
+                          styles.summaryValue,
+                          {
+                            color:
+                              summary.totalPctPnl >= 0 ? c.profit : c.loss,
+                          },
+                        ]}>
+                        {formatPercent(summary.totalPctPnl)}
+                      </Text>
+                      <Text style={[styles.summarySub, { color: c.textMuted }]}>
+                        {summary.totalDollarPnl !== null
+                          ? formatCurrency(summary.totalDollarPnl, true)
+                          : 'Add shares for $ P/L'}
+                      </Text>
+                    </>
+                  ) : (
+                    <>
+                      <Text style={[styles.summaryValue, { color: c.textMuted }]}>
+                        —
+                      </Text>
+                      <Text style={[styles.summarySub, { color: c.textMuted }]}>
+                        Pull to refresh quotes
+                      </Text>
+                    </>
+                  )}
+                </View>
+              </View>
+
+              {/* Search & Sort row */}
+              <View style={styles.searchRow}>
+                <View
+                  style={[
+                    styles.searchBox,
+                    { backgroundColor: c.surface, borderColor: c.border },
+                  ]}>
+                  <Ionicons name="search" size={16} color={c.textMuted} />
+                  <TextInput
+                    value={searchText}
+                    onChangeText={setSearchText}
+                    placeholder="Search ticker, tag, or buy reason..."
+                    placeholderTextColor={c.textMuted}
+                    style={[styles.searchInput, { color: c.text }]}
+                  />
+                  {searchText.length > 0 && (
+                    <Pressable onPress={() => setSearchText('')}>
+                      <Ionicons name="close-circle" size={16} color={c.textMuted} />
+                    </Pressable>
+                  )}
+                </View>
+
+                <Pressable
+                  onPress={cycleSort}
+                  style={[
+                    styles.sortBtn,
+                    { backgroundColor: c.surface, borderColor: c.border },
+                  ]}>
+                  <Ionicons name="swap-vertical" size={15} color={c.accent} />
+                  <Text style={[styles.sortText, { color: c.text }]}>
+                    {SORT_LABELS[sortMode]}
+                  </Text>
+                </Pressable>
+              </View>
+
+              {/* Filter chips */}
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                contentContainerStyle={styles.filterChips}>
+                {(
+                  [
+                    ['all', 'All'],
+                    ['due_soon', 'Due Soon'],
+                    ['green', 'Profitable'],
+                    ['red', 'Underwater'],
+                    ['alerts', 'Alerts On'],
+                  ] as [FilterMode, string][]
+                ).map(([mode, label]) => {
+                  const active = filterMode === mode;
+                  return (
+                    <Pressable
+                      key={mode}
+                      onPress={() => setFilterMode(mode)}
+                      style={[
+                        styles.filterChip,
+                        {
+                          backgroundColor: active ? c.accent : c.surface,
+                          borderColor: active ? c.accent : c.border,
+                        },
+                      ]}>
+                      <Text
+                        style={[
+                          styles.filterChipText,
+                          { color: active ? c.accentText : c.textSecondary },
+                        ]}>
+                        {label}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </ScrollView>
+            </View>
+          ) : undefined
+        }
+        ListEmptyComponent={
+          openTrades.length > 0 ? (
+            <View style={styles.noMatchWrap}>
+              <Text style={[styles.noMatchText, { color: c.textSecondary }]}>
+                No holdings match your current search or filter.
+              </Text>
+              <Pressable
+                onPress={() => {
+                  setSearchText('');
+                  setFilterMode('all');
+                }}>
+                <Text style={{ color: c.accent, fontWeight: '700', marginTop: 6 }}>
+                  Reset Filters
+                </Text>
+              </Pressable>
+            </View>
+          ) : (
+            <View
+              style={[
+                styles.emptyCard,
+                { backgroundColor: c.surface, borderColor: c.border },
+              ]}>
+              <View style={[styles.emptyIconWrap, { backgroundColor: c.accentSoft }]}>
+                <Ionicons name="receipt-outline" size={32} color={c.accent} />
+              </View>
+              <Text style={[styles.emptyTitle, { color: c.text }]}>
+                No receipts yet!
+              </Text>
+              <Text style={[styles.emptyBody, { color: c.textSecondary }]}>
+                Log why you bought your next US stock before hindsight kicks in.
+                HoldMyStock links your buy time to its market price, tracks your
+                planned sell date, and watches news & upcoming earnings for you.
+              </Text>
+              <Pressable
+                onPress={() => router.push('/(tabs)/add')}
+                style={[styles.emptyBtn, { backgroundColor: c.accent }]}>
+                <Ionicons name="add" size={18} color={c.accentText} />
+                <Text style={[styles.emptyBtnText, { color: c.accentText }]}>
+                  Log Your First Buy
+                </Text>
+              </Pressable>
+              <Pressable
+                onPress={handleSeedSamples}
+                disabled={seeding}
+                style={[
+                  styles.demoBtn,
+                  { backgroundColor: c.surfaceAlt, borderColor: c.border },
+                ]}>
+                {seeding ? (
+                  <ActivityIndicator size="small" color={c.accent} />
+                ) : (
+                  <Text style={[styles.demoBtnText, { color: c.text }]}>
+                    Try Sample Holdings (AAPL & NVDA)
+                  </Text>
+                )}
+              </Pressable>
+            </View>
+          )
+        }
+        renderItem={({ item }) => (
+          <TradeCard
+            trade={item}
+            quote={quotes[item.symbol]}
+            onPress={() =>
+              router.push({
+                pathname: '/trade/[id]',
+                params: { id: item.id },
+              })
+            }
+          />
+        )}
+      />
+
+      {/* Undo Delete Bar */}
+      {lastDeleted && (
+        <View
+          style={[
+            styles.undoBar,
+            { backgroundColor: c.surface, borderColor: c.accent },
+          ]}>
+          <Text style={[styles.undoText, { color: c.text }]}>
+            Deleted {lastDeleted.trade.symbol}
+          </Text>
+          <View style={styles.undoActions}>
+            <Pressable
+              onPress={() => void undoLastDelete()}
+              style={[styles.undoBtn, { backgroundColor: c.accent }]}>
+              <Text style={{ color: c.accentText, fontWeight: '800', fontSize: 13 }}>
+                Undo
+              </Text>
+            </Pressable>
+            <Pressable onPress={clearLastDelete} hitSlop={8}>
+              <Ionicons name="close" size={18} color={c.textMuted} />
+            </Pressable>
+          </View>
+        </View>
+      )}
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  container: {
+    flex: 1,
+  },
+  center: {
+    flex: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  listContent: {
+    padding: 16,
+    paddingBottom: 36,
+    flexGrow: 1,
+  },
+  summaryGrid: {
+    flexDirection: 'row',
+    gap: 10,
+  },
+  summaryCard: {
+    flex: 1,
+    borderRadius: 14,
+    borderWidth: 1,
+    padding: 13,
+    gap: 4,
+  },
+  summaryTopRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+  },
+  summaryLabel: {
+    fontSize: 10,
+    fontWeight: '800',
+    letterSpacing: 0.7,
+  },
+  summaryValue: {
+    fontSize: 22,
+    fontWeight: '800',
+  },
+  summarySub: {
+    fontSize: 12,
+  },
+  searchRow: {
+    flexDirection: 'row',
+    gap: 8,
+  },
+  searchBox: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 7,
+    paddingHorizontal: 11,
+    height: 40,
+    borderRadius: 10,
+    borderWidth: 1,
+  },
+  searchInput: {
+    flex: 1,
+    fontSize: 13,
+  },
+  sortBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 10,
+    height: 40,
+    borderRadius: 10,
+    borderWidth: 1,
+  },
+  sortText: {
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  filterChips: {
+    gap: 7,
+  },
+  filterChip: {
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 999,
+    borderWidth: 1,
+  },
+  filterChipText: {
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  noMatchWrap: {
+    paddingVertical: 32,
+    alignItems: 'center',
+  },
+  noMatchText: {
+    fontSize: 14,
+  },
+  emptyCard: {
+    marginTop: 24,
+    borderRadius: 18,
+    borderWidth: 1,
+    padding: 24,
+    alignItems: 'center',
+    gap: 12,
+  },
+  emptyIconWrap: {
+    width: 64,
+    height: 64,
+    borderRadius: 32,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  emptyTitle: {
+    fontSize: 20,
+    fontWeight: '800',
+  },
+  emptyBody: {
+    fontSize: 14,
+    lineHeight: 20,
+    textAlign: 'center',
+  },
+  emptyBtn: {
+    marginTop: 4,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 18,
+    paddingVertical: 12,
+    borderRadius: 12,
+    width: '100%',
+    justifyContent: 'center',
+  },
+  emptyBtnText: {
+    fontSize: 15,
+    fontWeight: '800',
+  },
+  demoBtn: {
+    paddingHorizontal: 16,
+    paddingVertical: 11,
+    borderRadius: 12,
+    borderWidth: 1,
+    width: '100%',
+    alignItems: 'center',
+  },
+  demoBtnText: {
+    fontSize: 13,
+    fontWeight: '700',
+  },
+  undoBar: {
+    position: 'absolute',
+    left: 16,
+    right: 16,
+    bottom: 14,
+    borderRadius: 12,
+    borderWidth: 1,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  undoText: {
+    fontSize: 14,
+    fontWeight: '700',
+  },
+  undoActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+  },
+  undoBtn: {
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 8,
+  },
+});

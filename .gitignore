@@ -41,3 +41,14 @@ example
 # generated native folders
 /ios
 /android
+
+# HoldMyStock build & personal export artifacts
+/dist-web/
+/.expo-verify-dist/
+/android/
+/ios/
+/old-release/
+HoldMyStock.apk
+*.apk
+holdmystock-backup-*.json
+holdmystock-trades-*.csv

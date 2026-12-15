@@ -1,0 +1,1136 @@
+import React, { useCallback, useEffect, useState } from 'react';
+import {
+  ActivityIndicator,
+  Alert,
+  Modal,
+  Platform,
+  Pressable,
+  RefreshControl,
+  ScrollView,
+  StyleSheet,
+  Switch,
+  Text,
+  TextInput,
+  View,
+} from 'react-native';
+import * as Clipboard from 'expo-clipboard';
+import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
+import { Ionicons } from '@expo/vector-icons';
+
+import { DateTimeField } from '@/components/DateTimeField';
+import { EventCard } from '@/components/EventCard';
+import { NewsCard } from '@/components/NewsCard';
+import { addTradeNote, deleteTradeNote, listTradeNotes } from '@/db/tradesRepo';
+import { usePalette } from '@/hooks/use-palette';
+import { useTrades } from '@/hooks/use-trades';
+import { fetchQuote } from '@/services/marketData';
+import {
+  buildUnifiedEventsForTrades,
+  fetchStockNews,
+  fetchStockUpcomingEvents,
+} from '@/services/newsAndEvents';
+import { scheduleEventReminder } from '@/services/notifications';
+import type {
+  QuoteSnapshot,
+  StockEvent,
+  StockNewsItem,
+  TradeNote,
+} from '@/types/trade';
+import {
+  formatCurrency,
+  formatDateShort,
+  formatDateTime,
+  formatPercent,
+  formatRelativeTime,
+} from '@/utils/format';
+import { calculatePnl, getDaysHeld, getSellCountdown } from '@/utils/pricing';
+
+export default function TradeDetailScreen() {
+  const { id } = useLocalSearchParams<{ id: string }>();
+  const c = usePalette();
+  const router = useRouter();
+  const {
+    trades,
+    quotes,
+    editTrade,
+    markTradeClosed,
+    reopenClosedTrade,
+    removeTrade,
+  } = useTrades();
+
+  const trade = trades.find((t) => t.id === id) ?? null;
+
+  const [liveQuote, setLiveQuote] = useState<QuoteSnapshot | null>(
+    trade ? quotes[trade.symbol] ?? null : null
+  );
+  const [events, setEvents] = useState<StockEvent[]>([]);
+  const [news, setNews] = useState<StockNewsItem[]>([]);
+  const [notes, setNotes] = useState<TradeNote[]>([]);
+  const [newNote, setNewNote] = useState('');
+  const [loadingIntel, setLoadingIntel] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
+  const [remindedIds, setRemindedIds] = useState<Record<string, boolean>>({});
+
+  // Close Position Modal
+  const [closeModalVisible, setCloseModalVisible] = useState(false);
+  const [sellAt, setSellAt] = useState<number>(() => Date.now());
+  const [sellPriceText, setSellPriceText] = useState('');
+  const [sellReflection, setSellReflection] = useState('');
+
+  // Edit Thesis / Sell Plan Modal
+  const [editModalVisible, setEditModalVisible] = useState(false);
+  const [draftReason, setDraftReason] = useState('');
+  const [draftSellAt, setDraftSellAt] = useState<number>(Date.now());
+  const [draftSellLabel, setDraftSellLabel] = useState('');
+  const [draftTargetPrice, setDraftTargetPrice] = useState('');
+  const [draftExitCondition, setDraftExitCondition] = useState('');
+
+  const loadStockDetails = useCallback(
+    async (force = false) => {
+      if (!trade) return;
+      if (!force) setLoadingIntel(true);
+      try {
+        const [notesList, quoteRes, extEvents, stockNews] = await Promise.all([
+          listTradeNotes(trade.id),
+          trade.status === 'open'
+            ? fetchQuote(trade.symbol, force).catch(() => null)
+            : Promise.resolve(null),
+          fetchStockUpcomingEvents(trade.symbol, force).catch(() => []),
+          fetchStockNews(trade.symbol, 6, force).catch(() => []),
+        ]);
+
+        setNotes(notesList);
+        if (quoteRes) setLiveQuote(quoteRes);
+
+        const unified = buildUnifiedEventsForTrades([trade], {
+          [trade.symbol]: extEvents,
+        });
+        setEvents(unified);
+        setNews(stockNews);
+      } finally {
+        setLoadingIntel(false);
+        setRefreshing(false);
+      }
+    },
+    [trade]
+  );
+
+  useEffect(() => {
+    void loadStockDetails(false);
+  }, [loadStockDetails]);
+
+  if (!trade) {
+    return (
+      <View style={[styles.center, { backgroundColor: c.bg }]}>
+        <Text style={{ color: c.textSecondary, fontSize: 15 }}>
+          Trade not found.
+        </Text>
+      </View>
+    );
+  }
+
+  const isClosed = trade.status === 'closed';
+  const activeQuote = liveQuote ?? quotes[trade.symbol] ?? null;
+  const comparePrice = isClosed ? trade.sellPrice : activeQuote?.price ?? null;
+  const pnl =
+    comparePrice !== null
+      ? calculatePnl(trade.buyPrice, comparePrice, trade.shares)
+      : null;
+  const isUp = pnl ? pnl.changePercent >= 0 : true;
+  const daysHeld = getDaysHeld(
+    trade.buyAt,
+    isClosed ? trade.sellAt ?? Date.now() : Date.now()
+  );
+  const countdown = !isClosed ? getSellCountdown(trade.estimatedSellAt) : null;
+
+  const openCloseModal = () => {
+    setSellAt(Date.now());
+    setSellPriceText(
+      activeQuote ? activeQuote.price.toFixed(2) : trade.buyPrice.toFixed(2)
+    );
+    setSellReflection('');
+    setCloseModalVisible(true);
+  };
+
+  const handleConfirmClose = async () => {
+    const price = parseFloat(sellPriceText.replace(/,/g, '.'));
+    if (!Number.isFinite(price) || price <= 0) {
+      Alert.alert('Enter sell price', 'Please enter a valid sell price in USD.');
+      return;
+    }
+    await markTradeClosed(trade.id, {
+      sellAt,
+      sellPrice: price,
+      sellReflection,
+    });
+    setCloseModalVisible(false);
+  };
+
+  const openEditModal = () => {
+    setDraftReason(trade.buyReason);
+    setDraftSellAt(trade.estimatedSellAt);
+    setDraftSellLabel(trade.estimatedSellLabel ?? '');
+    setDraftTargetPrice(
+      trade.targetSellPrice !== null ? String(trade.targetSellPrice) : ''
+    );
+    setDraftExitCondition(trade.exitCondition ?? '');
+    setEditModalVisible(true);
+  };
+
+  const handleConfirmEdit = async () => {
+    if (!draftReason.trim()) {
+      Alert.alert('Reason required', 'Keep your buy thesis non-empty.');
+      return;
+    }
+    const parsedTarget = draftTargetPrice.trim()
+      ? parseFloat(draftTargetPrice.replace(/,/g, '.'))
+      : null;
+    if (
+      parsedTarget !== null &&
+      (!Number.isFinite(parsedTarget) || parsedTarget <= 0)
+    ) {
+      Alert.alert('Invalid target price', 'Target price must be a positive number.');
+      return;
+    }
+
+    await editTrade(trade.id, {
+      buyReason: draftReason.trim(),
+      estimatedSellAt: draftSellAt,
+      estimatedSellLabel: draftSellLabel.trim() || null,
+      targetSellPrice: parsedTarget,
+      exitCondition: draftExitCondition.trim() || null,
+    });
+    setEditModalVisible(false);
+  };
+
+  const handleToggleReminder = async (enabled: boolean) => {
+    await editTrade(trade.id, { reminderEnabled: enabled });
+  };
+
+  const handleAddNote = async () => {
+    if (!newNote.trim()) return;
+    const created = await addTradeNote(trade.id, newNote);
+    setNotes((prev) => [created, ...prev]);
+    setNewNote('');
+  };
+
+  const handleDeleteNote = async (noteId: string) => {
+    await deleteTradeNote(noteId);
+    setNotes((prev) => prev.filter((n) => n.id !== noteId));
+  };
+
+  const handleCopyReceipt = async () => {
+    const lines = [
+      `HoldMyStock Receipt — ${trade.symbol} (${trade.companyName})`,
+      `Bought: ${formatCurrency(trade.buyPrice)} on ${formatDateTime(trade.buyAt)}${
+        trade.shares ? ` (${trade.shares} shares)` : ''
+      }`,
+      `Why I bought: ${trade.buyReason}`,
+      `Planned Sell Date: ${formatDateShort(trade.estimatedSellAt)}${
+        trade.estimatedSellLabel ? ` (${trade.estimatedSellLabel})` : ''
+      }`,
+      trade.targetSellPrice !== null
+        ? `Target Price: ${formatCurrency(trade.targetSellPrice)}`
+        : null,
+    ].filter(Boolean);
+    await Clipboard.setStringAsync(lines.join('\n'));
+    if (Platform.OS === 'web' && typeof window !== 'undefined' && window.alert) {
+      window.alert('Thesis receipt copied to clipboard.');
+    } else {
+      Alert.alert('Copied', 'Thesis receipt copied to clipboard.');
+    }
+  };
+
+  const handleDeleteTrade = () => {
+    if (Platform.OS === 'web' && typeof window !== 'undefined' && window.confirm) {
+      if (window.confirm(`Delete ${trade.symbol}? You can still undo from Holdings.`)) {
+        void removeTrade(trade.id).then(() => router.back());
+      }
+      return;
+    }
+    Alert.alert(
+      `Delete ${trade.symbol}?`,
+      'This removes the trade thesis and check-in notes (you can Undo from Holdings).',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Delete',
+          style: 'destructive',
+          onPress: async () => {
+            await removeTrade(trade.id);
+            router.back();
+          },
+        },
+      ]
+    );
+  };
+
+  const handleSetEventAlert = async (ev: StockEvent) => {
+    const notifId = await scheduleEventReminder({
+      symbol: ev.symbol,
+      title: ev.title,
+      eventDateMs: ev.dateMs,
+      subtitle: ev.subtitle,
+    });
+    if (notifId) {
+      setRemindedIds((prev) => ({ ...prev, [ev.id]: true }));
+      Alert.alert(
+        'Event Alert Set',
+        `Reminder set for 1 day before ${ev.title} (${ev.dateDisplay}).`
+      );
+    } else {
+      Alert.alert(
+        'Notifications Unavailable',
+        'Enable notifications on your phone to receive local event reminders.'
+      );
+    }
+  };
+
+  return (
+    <>
+      <Stack.Screen
+        options={{
+          title: `${trade.symbol} · ${isClosed ? 'Closed' : 'Holding'}`,
+        }}
+      />
+
+      <ScrollView
+        style={{ flex: 1, backgroundColor: c.bg }}
+        contentContainerStyle={styles.content}
+        refreshControl={
+          <RefreshControl
+            refreshing={refreshing}
+            onRefresh={() => {
+              setRefreshing(true);
+              void loadStockDetails(true);
+            }}
+            tintColor={c.accent}
+          />
+        }>
+        {/* Hero Header */}
+        <View
+          style={[
+            styles.card,
+            { backgroundColor: c.surface, borderColor: c.border },
+          ]}>
+          <View style={styles.heroTop}>
+            <View style={{ flex: 1 }}>
+              <Text style={[styles.symbol, { color: c.text }]}>
+                {trade.symbol}
+              </Text>
+              <Text style={[styles.company, { color: c.textSecondary }]}>
+                {trade.companyName}
+              </Text>
+            </View>
+            {comparePrice !== null && (
+              <View style={{ alignItems: 'flex-end' }}>
+                <Text style={[styles.priceBig, { color: c.text }]}>
+                  {formatCurrency(comparePrice)}
+                </Text>
+                {pnl && (
+                  <View
+                    style={[
+                      styles.pnlPill,
+                      { backgroundColor: isUp ? c.profitBg : c.lossBg },
+                    ]}>
+                    <Text
+                      style={[
+                        styles.pnlPillText,
+                        { color: isUp ? c.profit : c.loss },
+                      ]}>
+                      {formatPercent(pnl.changePercent)}
+                      {pnl.dollarPnl !== null
+                        ? ` (${formatCurrency(pnl.dollarPnl, true)})`
+                        : ''}
+                    </Text>
+                  </View>
+                )}
+              </View>
+            )}
+          </View>
+
+          {/* Linked Buy Price & Time Receipt Grid */}
+          <View style={[styles.grid, { borderTopColor: c.border }]}>
+            <View style={styles.gridItem}>
+              <Text style={[styles.metaLabel, { color: c.textMuted }]}>
+                BUY PRICE
+              </Text>
+              <Text style={[styles.metaVal, { color: c.text }]}>
+                {formatCurrency(trade.buyPrice)}
+              </Text>
+              {trade.marketPriceAtBuy !== null &&
+                Math.abs(trade.marketPriceAtBuy - trade.buyPrice) >= 0.01 && (
+                  <Text style={[styles.metaSub, { color: c.textSecondary }]}>
+                    Market: {formatCurrency(trade.marketPriceAtBuy)}
+                  </Text>
+                )}
+            </View>
+
+            <View style={styles.gridItem}>
+              <Text style={[styles.metaLabel, { color: c.textMuted }]}>
+                BUY TIME
+              </Text>
+              <Text style={[styles.metaVal, { color: c.text }]}>
+                {formatDateTime(trade.buyAt)}
+              </Text>
+              <Text style={[styles.metaSub, { color: c.textSecondary }]}>
+                Held {daysHeld} {daysHeld === 1 ? 'day' : 'days'}
+              </Text>
+            </View>
+
+            {trade.shares !== null && (
+              <View style={styles.gridItem}>
+                <Text style={[styles.metaLabel, { color: c.textMuted }]}>
+                  SHARES & COST
+                </Text>
+                <Text style={[styles.metaVal, { color: c.text }]}>
+                  {trade.shares} sh · {formatCurrency(trade.buyPrice * trade.shares)}
+                </Text>
+              </View>
+            )}
+
+            <View style={styles.gridItem}>
+              <Text style={[styles.metaLabel, { color: c.textMuted }]}>
+                EST. SELL TIME
+              </Text>
+              <Text style={[styles.metaVal, { color: c.text }]}>
+                {formatDateShort(trade.estimatedSellAt)}
+              </Text>
+              <Text
+                style={[
+                  styles.metaSub,
+                  {
+                    color: countdown?.isOverdue
+                      ? c.loss
+                      : countdown?.isSoon
+                        ? c.warning
+                        : c.accent,
+                  },
+                ]}>
+                {isClosed
+                  ? `Actual: ${trade.sellAt ? formatDateShort(trade.sellAt) : '—'}`
+                  : countdown?.label}
+              </Text>
+            </View>
+          </View>
+        </View>
+
+        {/* Why I Bought */}
+        <View
+          style={[
+            styles.card,
+            { backgroundColor: c.surface, borderColor: c.border },
+          ]}>
+          <View style={styles.cardHeader}>
+            <Text style={[styles.sectionLabel, { color: c.accent }]}>
+              WHY I BOUGHT
+            </Text>
+            {!isClosed && (
+              <Pressable onPress={openEditModal}>
+                <Text style={[styles.editLink, { color: c.accent }]}>Edit</Text>
+              </Pressable>
+            )}
+          </View>
+          <Text style={[styles.bodyText, { color: c.text }]}>
+            {trade.buyReason}
+          </Text>
+
+          {trade.thesisTags.length > 0 && (
+            <View style={styles.tagsRow}>
+              {trade.thesisTags.map((tag) => (
+                <View
+                  key={tag}
+                  style={[
+                    styles.tagChip,
+                    { backgroundColor: c.surfaceAlt, borderColor: c.border },
+                  ]}>
+                  <Text style={[styles.tagText, { color: c.textSecondary }]}>
+                    {tag}
+                  </Text>
+                </View>
+              ))}
+            </View>
+          )}
+
+          {(trade.targetSellPrice !== null ||
+            trade.estimatedSellLabel ||
+            trade.exitCondition) && (
+            <View style={[styles.exitBox, { backgroundColor: c.surfaceAlt }]}>
+              <Text style={[styles.metaLabel, { color: c.textMuted }]}>
+                EXIT PLAN
+              </Text>
+              {trade.estimatedSellLabel && (
+                <Text style={[styles.exitLine, { color: c.text }]}>
+                  Horizon: {trade.estimatedSellLabel}
+                </Text>
+              )}
+              {trade.targetSellPrice !== null && (
+                <Text style={[styles.exitLine, { color: c.text }]}>
+                  Target Price: {formatCurrency(trade.targetSellPrice)} (
+                  {formatPercent(
+                    ((trade.targetSellPrice - trade.buyPrice) / trade.buyPrice) * 100
+                  )}
+                  )
+                </Text>
+              )}
+              {trade.exitCondition && (
+                <Text style={[styles.exitLine, { color: c.textSecondary }]}>
+                  Invalidation: {trade.exitCondition}
+                </Text>
+              )}
+            </View>
+          )}
+
+          {!isClosed && (
+            <View style={[styles.switchRow, { borderTopColor: c.border }]}>
+              <View style={{ flex: 1 }}>
+                <Text style={[styles.switchTitle, { color: c.text }]}>
+                  Sell-date alert & Radar tracking
+                </Text>
+                <Text style={[styles.switchSub, { color: c.textSecondary }]}>
+                  Local reminder on {formatDateShort(trade.estimatedSellAt)}
+                </Text>
+              </View>
+              <Switch
+                value={trade.reminderEnabled}
+                onValueChange={handleToggleReminder}
+                trackColor={{ false: c.border, true: c.accent }}
+              />
+            </View>
+          )}
+
+          {isClosed && trade.sellReflection && (
+            <View style={[styles.exitBox, { backgroundColor: c.surfaceAlt }]}>
+              <Text style={[styles.metaLabel, { color: c.accent }]}>
+                SELL REFLECTION
+              </Text>
+              <Text style={[styles.bodyText, { color: c.text }]}>
+                {trade.sellReflection}
+              </Text>
+            </View>
+          )}
+        </View>
+
+        {/* Actions */}
+        <View style={styles.actionRow}>
+          {!isClosed ? (
+            <Pressable
+              onPress={openCloseModal}
+              style={[styles.primaryAction, { backgroundColor: c.accent }]}>
+              <Ionicons name="checkmark-done" size={18} color={c.accentText} />
+              <Text style={[styles.primaryActionText, { color: c.accentText }]}>
+                Close Position
+              </Text>
+            </Pressable>
+          ) : (
+            <Pressable
+              onPress={() => void reopenClosedTrade(trade.id)}
+              style={[
+                styles.primaryAction,
+                { backgroundColor: c.surfaceAlt, borderColor: c.border, borderWidth: 1 },
+              ]}>
+              <Ionicons name="refresh" size={18} color={c.text} />
+              <Text style={[styles.primaryActionText, { color: c.text }]}>
+                Reopen Position
+              </Text>
+            </Pressable>
+          )}
+
+          <Pressable
+            onPress={() => void handleCopyReceipt()}
+            style={[
+              styles.secondaryAction,
+              { backgroundColor: c.surface, borderColor: c.border },
+            ]}>
+            <Ionicons name="copy-outline" size={18} color={c.accent} />
+            <Text style={[styles.secondaryActionText, { color: c.text }]}>
+              Copy
+            </Text>
+          </Pressable>
+        </View>
+
+        {/* Per-Stock Upcoming Events & News */}
+        <View style={styles.intelSection}>
+          <View style={styles.cardHeader}>
+            <Text style={[styles.intelHeading, { color: c.text }]}>
+              Upcoming Events for {trade.symbol}
+            </Text>
+            {loadingIntel && <ActivityIndicator size="small" color={c.accent} />}
+          </View>
+
+          {events.length > 0 ? (
+            events.map((ev) => (
+              <EventCard
+                key={ev.id}
+                event={ev}
+                reminded={!!remindedIds[ev.id]}
+                onRemind={
+                  ev.kind !== 'estimated_sell'
+                    ? () => void handleSetEventAlert(ev)
+                    : undefined
+                }
+              />
+            ))
+          ) : (
+            <Text style={[styles.emptyHint, { color: c.textMuted }]}>
+              No upcoming events listed right now.
+            </Text>
+          )}
+
+          <Text style={[styles.intelHeading, { color: c.text, marginTop: 14 }]}>
+            Latest {trade.symbol} News
+          </Text>
+          {news.length > 0 ? (
+            news.map((item) => (
+              <NewsCard key={item.id} item={item} showTicker={false} />
+            ))
+          ) : (
+            <Text style={[styles.emptyHint, { color: c.textMuted }]}>
+              {loadingIntel
+                ? 'Loading stock headlines...'
+                : 'No recent headlines found. Pull to refresh.'}
+            </Text>
+          )}
+        </View>
+
+        {/* Thesis Check-in Notes */}
+        <View
+          style={[
+            styles.card,
+            { backgroundColor: c.surface, borderColor: c.border },
+          ]}>
+          <Text style={[styles.sectionLabel, { color: c.accent }]}>
+            CHECK-IN NOTES ({notes.length})
+          </Text>
+
+          <View style={styles.noteInputRow}>
+            <TextInput
+              value={newNote}
+              onChangeText={setNewNote}
+              placeholder="Add an update (e.g. Q3 beat, still holding...)"
+              placeholderTextColor={c.textMuted}
+              style={[
+                styles.noteInput,
+                {
+                  backgroundColor: c.surfaceAlt,
+                  borderColor: c.border,
+                  color: c.text,
+                },
+              ]}
+            />
+            <Pressable
+              onPress={handleAddNote}
+              style={[styles.noteAddBtn, { backgroundColor: c.accent }]}>
+              <Ionicons name="send" size={16} color={c.accentText} />
+            </Pressable>
+          </View>
+
+          {notes.map((n) => (
+            <View
+              key={n.id}
+              style={[styles.noteItem, { borderTopColor: c.border }]}>
+              <View style={{ flex: 1 }}>
+                <Text style={[styles.noteContent, { color: c.text }]}>
+                  {n.content}
+                </Text>
+                <Text style={[styles.noteTime, { color: c.textMuted }]}>
+                  {formatRelativeTime(n.createdAt)}
+                </Text>
+              </View>
+              <Pressable onPress={() => handleDeleteNote(n.id)}>
+                <Ionicons name="trash-outline" size={16} color={c.textMuted} />
+              </Pressable>
+            </View>
+          ))}
+        </View>
+
+        {/* Danger Zone */}
+        <Pressable
+          onPress={handleDeleteTrade}
+          style={[styles.deleteBtn, { borderColor: c.loss }]}>
+          <Ionicons name="trash-outline" size={16} color={c.loss} />
+          <Text style={[styles.deleteText, { color: c.loss }]}>
+            Delete Trade Record
+          </Text>
+        </Pressable>
+      </ScrollView>
+
+      {/* Close Position Modal */}
+      <Modal
+        visible={closeModalVisible}
+        transparent
+        animationType="slide"
+        onRequestClose={() => setCloseModalVisible(false)}>
+        <View style={styles.modalBackdrop}>
+          <View
+            style={[
+              styles.modalCard,
+              { backgroundColor: c.surface, borderColor: c.border },
+            ]}>
+            <Text style={[styles.modalTitle, { color: c.text }]}>
+              Close {trade.symbol} Position
+            </Text>
+
+            <Text style={[styles.fieldLabel, { color: c.textSecondary }]}>
+              Sell Date & Time
+            </Text>
+            <DateTimeField
+              valueMs={sellAt}
+              onChange={setSellAt}
+              includeTime
+              maximumDate={new Date()}
+            />
+
+            <Text style={[styles.fieldLabel, { color: c.textSecondary, marginTop: 10 }]}>
+              Actual Sell Price (USD)
+            </Text>
+            <TextInput
+              value={sellPriceText}
+              onChangeText={setSellPriceText}
+              keyboardType="decimal-pad"
+              placeholder="0.00"
+              placeholderTextColor={c.textMuted}
+              style={[
+                styles.modalInput,
+                {
+                  backgroundColor: c.surfaceAlt,
+                  borderColor: c.border,
+                  color: c.text,
+                },
+              ]}
+            />
+
+            <Text style={[styles.fieldLabel, { color: c.textSecondary, marginTop: 10 }]}>
+              Did your buy thesis play out? (optional)
+            </Text>
+            <TextInput
+              value={sellReflection}
+              onChangeText={setSellReflection}
+              multiline
+              numberOfLines={3}
+              textAlignVertical="top"
+              placeholder="What worked, what didn't, or why did you exit?"
+              placeholderTextColor={c.textMuted}
+              style={[
+                styles.modalTextArea,
+                {
+                  backgroundColor: c.surfaceAlt,
+                  borderColor: c.border,
+                  color: c.text,
+                },
+              ]}
+            />
+
+            <View style={styles.modalActions}>
+              <Pressable
+                onPress={() => setCloseModalVisible(false)}
+                style={styles.modalCancel}>
+                <Text style={{ color: c.textSecondary, fontWeight: '700' }}>
+                  Cancel
+                </Text>
+              </Pressable>
+              <Pressable
+                onPress={handleConfirmClose}
+                style={[styles.modalConfirm, { backgroundColor: c.accent }]}>
+                <Text style={{ color: c.accentText, fontWeight: '800' }}>
+                  Confirm Sell
+                </Text>
+              </Pressable>
+            </View>
+          </View>
+        </View>
+      </Modal>
+
+      {/* Edit Thesis Modal */}
+      <Modal
+        visible={editModalVisible}
+        transparent
+        animationType="slide"
+        onRequestClose={() => setEditModalVisible(false)}>
+        <View style={styles.modalBackdrop}>
+          <ScrollView
+            contentContainerStyle={{ justifyContent: 'center', flexGrow: 1 }}>
+            <View
+              style={[
+                styles.modalCard,
+                { backgroundColor: c.surface, borderColor: c.border },
+              ]}>
+              <Text style={[styles.modalTitle, { color: c.text }]}>
+                Edit {trade.symbol} Plan
+              </Text>
+
+              <Text style={[styles.fieldLabel, { color: c.textSecondary }]}>
+                Why I Bought
+              </Text>
+              <TextInput
+                value={draftReason}
+                onChangeText={setDraftReason}
+                multiline
+                numberOfLines={3}
+                textAlignVertical="top"
+                style={[
+                  styles.modalTextArea,
+                  {
+                    backgroundColor: c.surfaceAlt,
+                    borderColor: c.border,
+                    color: c.text,
+                  },
+                ]}
+              />
+
+              <Text style={[styles.fieldLabel, { color: c.textSecondary, marginTop: 10 }]}>
+                Estimated Sell Date
+              </Text>
+              <DateTimeField
+                valueMs={draftSellAt}
+                onChange={setDraftSellAt}
+                includeTime={false}
+              />
+
+              <Text style={[styles.fieldLabel, { color: c.textSecondary, marginTop: 10 }]}>
+                Timeline Note
+              </Text>
+              <TextInput
+                value={draftSellLabel}
+                onChangeText={setDraftSellLabel}
+                placeholder="e.g. After Q3 earnings"
+                placeholderTextColor={c.textMuted}
+                style={[
+                  styles.modalInput,
+                  {
+                    backgroundColor: c.surfaceAlt,
+                    borderColor: c.border,
+                    color: c.text,
+                  },
+                ]}
+              />
+
+              <Text style={[styles.fieldLabel, { color: c.textSecondary, marginTop: 10 }]}>
+                Target Sell Price (USD)
+              </Text>
+              <TextInput
+                value={draftTargetPrice}
+                onChangeText={setDraftTargetPrice}
+                keyboardType="decimal-pad"
+                placeholder="Optional"
+                placeholderTextColor={c.textMuted}
+                style={[
+                  styles.modalInput,
+                  {
+                    backgroundColor: c.surfaceAlt,
+                    borderColor: c.border,
+                    color: c.text,
+                  },
+                ]}
+              />
+
+              <Text style={[styles.fieldLabel, { color: c.textSecondary, marginTop: 10 }]}>
+                Exit / Invalidation Condition
+              </Text>
+              <TextInput
+                value={draftExitCondition}
+                onChangeText={setDraftExitCondition}
+                placeholder="Optional"
+                placeholderTextColor={c.textMuted}
+                style={[
+                  styles.modalInput,
+                  {
+                    backgroundColor: c.surfaceAlt,
+                    borderColor: c.border,
+                    color: c.text,
+                  },
+                ]}
+              />
+
+              <View style={styles.modalActions}>
+                <Pressable
+                  onPress={() => setEditModalVisible(false)}
+                  style={styles.modalCancel}>
+                  <Text style={{ color: c.textSecondary, fontWeight: '700' }}>
+                    Cancel
+                  </Text>
+                </Pressable>
+                <Pressable
+                  onPress={handleConfirmEdit}
+                  style={[styles.modalConfirm, { backgroundColor: c.accent }]}>
+                  <Text style={{ color: c.accentText, fontWeight: '800' }}>
+                    Save Changes
+                  </Text>
+                </Pressable>
+              </View>
+            </View>
+          </ScrollView>
+        </View>
+      </Modal>
+    </>
+  );
+}
+
+const styles = StyleSheet.create({
+  center: {
+    flex: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  content: {
+    padding: 16,
+    paddingBottom: 42,
+    gap: 14,
+  },
+  card: {
+    borderRadius: 16,
+    borderWidth: 1,
+    padding: 15,
+    gap: 11,
+  },
+  heroTop: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'flex-start',
+    gap: 12,
+  },
+  symbol: {
+    fontSize: 26,
+    fontWeight: '900',
+  },
+  company: {
+    fontSize: 14,
+    marginTop: 2,
+  },
+  priceBig: {
+    fontSize: 22,
+    fontWeight: '800',
+  },
+  pnlPill: {
+    marginTop: 4,
+    paddingHorizontal: 9,
+    paddingVertical: 3,
+    borderRadius: 8,
+  },
+  pnlPillText: {
+    fontSize: 12,
+    fontWeight: '800',
+  },
+  grid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    paddingTop: 12,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    gap: 12,
+  },
+  gridItem: {
+    width: '47%',
+    gap: 2,
+  },
+  metaLabel: {
+    fontSize: 10,
+    fontWeight: '800',
+    letterSpacing: 0.7,
+  },
+  metaVal: {
+    fontSize: 14,
+    fontWeight: '700',
+  },
+  metaSub: {
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  cardHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+  },
+  sectionLabel: {
+    fontSize: 11,
+    fontWeight: '800',
+    letterSpacing: 0.8,
+  },
+  editLink: {
+    fontSize: 13,
+    fontWeight: '700',
+  },
+  bodyText: {
+    fontSize: 15,
+    lineHeight: 22,
+  },
+  tagsRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 6,
+  },
+  tagChip: {
+    paddingHorizontal: 9,
+    paddingVertical: 4,
+    borderRadius: 999,
+    borderWidth: StyleSheet.hairlineWidth,
+  },
+  tagText: {
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  exitBox: {
+    borderRadius: 10,
+    padding: 11,
+    gap: 4,
+  },
+  exitLine: {
+    fontSize: 13,
+    lineHeight: 19,
+  },
+  switchRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    paddingTop: 10,
+    borderTopWidth: StyleSheet.hairlineWidth,
+  },
+  switchTitle: {
+    fontSize: 14,
+    fontWeight: '700',
+  },
+  switchSub: {
+    fontSize: 12,
+    marginTop: 1,
+  },
+  actionRow: {
+    flexDirection: 'row',
+    gap: 10,
+  },
+  primaryAction: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    paddingVertical: 14,
+    borderRadius: 14,
+  },
+  primaryActionText: {
+    fontSize: 15,
+    fontWeight: '800',
+  },
+  secondaryAction: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    paddingHorizontal: 16,
+    paddingVertical: 14,
+    borderRadius: 14,
+    borderWidth: 1,
+  },
+  secondaryActionText: {
+    fontSize: 14,
+    fontWeight: '700',
+  },
+  intelSection: {
+    gap: 6,
+  },
+  intelHeading: {
+    fontSize: 16,
+    fontWeight: '800',
+    marginBottom: 4,
+  },
+  emptyHint: {
+    fontSize: 13,
+    marginBottom: 6,
+  },
+  noteInputRow: {
+    flexDirection: 'row',
+    gap: 8,
+  },
+  noteInput: {
+    flex: 1,
+    borderRadius: 10,
+    borderWidth: 1,
+    paddingHorizontal: 12,
+    height: 42,
+    fontSize: 14,
+  },
+  noteAddBtn: {
+    width: 42,
+    height: 42,
+    borderRadius: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  noteItem: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 10,
+    paddingTop: 10,
+    borderTopWidth: StyleSheet.hairlineWidth,
+  },
+  noteContent: {
+    fontSize: 14,
+    lineHeight: 19,
+  },
+  noteTime: {
+    fontSize: 11,
+    marginTop: 3,
+  },
+  deleteBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    paddingVertical: 12,
+    borderRadius: 12,
+    borderWidth: 1,
+  },
+  deleteText: {
+    fontSize: 14,
+    fontWeight: '700',
+  },
+  modalBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.5)',
+    justifyContent: 'center',
+    padding: 18,
+  },
+  modalCard: {
+    borderRadius: 16,
+    borderWidth: 1,
+    padding: 18,
+    gap: 6,
+  },
+  modalTitle: {
+    fontSize: 18,
+    fontWeight: '800',
+    marginBottom: 8,
+  },
+  fieldLabel: {
+    fontSize: 12,
+    fontWeight: '600',
+    marginBottom: 4,
+  },
+  modalInput: {
+    borderRadius: 10,
+    borderWidth: 1,
+    paddingHorizontal: 12,
+    height: 44,
+    fontSize: 15,
+  },
+  modalTextArea: {
+    borderRadius: 10,
+    borderWidth: 1,
+    padding: 11,
+    minHeight: 80,
+    fontSize: 14,
+  },
+  modalActions: {
+    flexDirection: 'row',
+    justifyContent: 'flex-end',
+    gap: 10,
+    marginTop: 14,
+  },
+  modalCancel: {
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+  },
+  modalConfirm: {
+    paddingHorizontal: 18,
+    paddingVertical: 10,
+    borderRadius: 10,
+  },
+});

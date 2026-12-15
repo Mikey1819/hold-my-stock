@@ -1,0 +1,184 @@
+import React from 'react';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
+
+import { usePalette } from '@/hooks/use-palette';
+import type { StockEvent } from '@/types/trade';
+
+interface EventCardProps {
+  event: StockEvent;
+  onPress?: () => void;
+  onRemind?: () => void;
+  reminded?: boolean;
+}
+
+export function EventCard({ event, onPress, onRemind, reminded }: EventCardProps) {
+  const c = usePalette();
+
+  const badge =
+    event.kind === 'earnings'
+      ? { label: 'EARNINGS', color: c.earnings, bg: c.earningsBg, icon: 'bar-chart-outline' as const }
+      : event.kind === 'estimated_sell'
+        ? { label: 'PLANNED SELL', color: c.accent, bg: c.accentSoft, icon: 'flag-outline' as const }
+        : {
+            label: event.kind === 'ex_dividend' ? 'EX-DIVIDEND' : 'DIVIDEND PAY',
+            color: c.dividend,
+            bg: c.dividendBg,
+            icon: 'cash-outline' as const,
+          };
+
+  const daysAway = Math.ceil((event.dateMs - Date.now()) / (24 * 60 * 60 * 1000));
+  const countdownText =
+    daysAway < 0
+      ? `${Math.abs(daysAway)}d ago`
+      : daysAway === 0
+        ? 'Today'
+        : daysAway === 1
+          ? 'Tomorrow'
+          : `In ${daysAway}d`;
+
+  return (
+    <Pressable
+      onPress={onPress}
+      disabled={!onPress}
+      style={({ pressed }) => [
+        styles.card,
+        {
+          backgroundColor: c.surface,
+          borderColor: c.border,
+          opacity: pressed && onPress ? 0.85 : 1,
+        },
+      ]}>
+      <View style={styles.topRow}>
+        <View style={[styles.badge, { backgroundColor: badge.bg }]}>
+          <Ionicons name={badge.icon} size={12} color={badge.color} />
+          <Text style={[styles.badgeText, { color: badge.color }]}>
+            {badge.label}
+          </Text>
+        </View>
+
+        <Text style={[styles.dateText, { color: c.textSecondary }]}>
+          {event.dateDisplay} · <Text style={{ color: c.text, fontWeight: '700' }}>{countdownText}</Text>
+        </Text>
+      </View>
+
+      <Text style={[styles.title, { color: c.text }]}>{event.title}</Text>
+
+      {event.subtitle ? (
+        <Text style={[styles.subtitle, { color: c.textSecondary }]}>
+          {event.subtitle}
+        </Text>
+      ) : null}
+
+      <View style={styles.bottomRow}>
+        {event.beforeEstimatedSell ? (
+          <View style={[styles.warnChip, { backgroundColor: c.warningBg }]}>
+            <Ionicons name="alert-circle-outline" size={13} color={c.warning} />
+            <Text style={[styles.warnText, { color: c.warning }]}>
+              Happens before your sell date
+            </Text>
+          </View>
+        ) : (
+          <View />
+        )}
+
+        {onRemind && event.kind !== 'estimated_sell' && (
+          <Pressable
+            onPress={onRemind}
+            style={[
+              styles.remindBtn,
+              {
+                backgroundColor: reminded ? c.accentSoft : c.surfaceAlt,
+                borderColor: reminded ? c.accent : c.border,
+              },
+            ]}>
+            <Ionicons
+              name={reminded ? 'notifications' : 'notifications-outline'}
+              size={14}
+              color={reminded ? c.accent : c.textSecondary}
+            />
+            <Text
+              style={[
+                styles.remindText,
+                { color: reminded ? c.accent : c.textSecondary },
+              ]}>
+              {reminded ? 'Alert Set' : 'Remind 1d Before'}
+            </Text>
+          </Pressable>
+        )}
+      </View>
+    </Pressable>
+  );
+}
+
+const styles = StyleSheet.create({
+  card: {
+    borderRadius: 14,
+    borderWidth: 1,
+    padding: 13,
+    marginBottom: 10,
+    gap: 6,
+  },
+  topRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    gap: 8,
+  },
+  badge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 7,
+  },
+  badgeText: {
+    fontSize: 10,
+    fontWeight: '800',
+    letterSpacing: 0.6,
+  },
+  dateText: {
+    fontSize: 12,
+  },
+  title: {
+    fontSize: 15,
+    fontWeight: '700',
+  },
+  subtitle: {
+    fontSize: 13,
+    lineHeight: 18,
+  },
+  bottomRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginTop: 2,
+    gap: 8,
+  },
+  warnChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 6,
+  },
+  warnText: {
+    fontSize: 11,
+    fontWeight: '700',
+  },
+  remindBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 9,
+    paddingVertical: 5,
+    borderRadius: 8,
+    borderWidth: 1,
+  },
+  remindText: {
+    fontSize: 11,
+    fontWeight: '700',
+  },
+});

@@ -1,0 +1,328 @@
+import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
+
+import {
+  closeTrade,
+  createTrade,
+  deleteTrade,
+  ensureRecoveredFromSafeCopy,
+  importBackupRecords,
+  listTradeNotes,
+  listTrades,
+  reopenTrade,
+  restoreDeletedTrade,
+  updateTrade,
+} from '@/db/tradesRepo';
+import { fetchQuote, fetchQuotes } from '@/services/marketData';
+import {
+  cancelReminder,
+  initNotifications,
+  scheduleSellReminder,
+} from '@/services/notifications';
+import type {
+  CloseTradeInput,
+  CreateTradeInput,
+  QuoteSnapshot,
+  Trade,
+  TradeNote,
+  UpdateTradeInput,
+} from '@/types/trade';
+import type { HoldMyStockBackup } from '@/utils/backup';
+import { addMonths } from '@/utils/pricing';
+
+interface DeletedSnapshot {
+  trade: Trade;
+  notes: TradeNote[];
+}
+
+interface TradesContextValue {
+  trades: Trade[];
+  openTrades: Trade[];
+  closedTrades: Trade[];
+  quotes: Record<string, QuoteSnapshot>;
+  loading: boolean;
+  quotesLoading: boolean;
+  recoveredFromSafeCopy: boolean;
+  lastDeleted: DeletedSnapshot | null;
+  refreshAll: (forceQuotes?: boolean) => Promise<void>;
+  addTrade: (input: CreateTradeInput) => Promise<Trade>;
+  editTrade: (id: string, patch: UpdateTradeInput) => Promise<Trade | null>;
+  markTradeClosed: (id: string, input: CloseTradeInput) => Promise<Trade | null>;
+  reopenClosedTrade: (id: string) => Promise<Trade | null>;
+  removeTrade: (id: string) => Promise<void>;
+  undoLastDelete: () => Promise<void>;
+  clearLastDelete: () => void;
+  importBackup: (
+    backup: Pick<HoldMyStockBackup, 'trades' | 'notes'>,
+    mode: 'merge' | 'replace'
+  ) => Promise<{ addedTrades: number; updatedTrades: number; addedNotes: number }>;
+  seedSamplePortfolio: () => Promise<void>;
+}
+
+const TradesContext = createContext<TradesContextValue | null>(null);
+
+export function TradesProvider({ children }: { children: React.ReactNode }) {
+  const [trades, setTrades] = useState<Trade[]>([]);
+  const [quotes, setQuotes] = useState<Record<string, QuoteSnapshot>>({});
+  const [loading, setLoading] = useState(true);
+  const [quotesLoading, setQuotesLoading] = useState(false);
+  const [recoveredFromSafeCopy, setRecoveredFromSafeCopy] = useState(false);
+  const [lastDeleted, setLastDeleted] = useState<DeletedSnapshot | null>(null);
+
+  const loadQuotesForTrades = useCallback(async (items: Trade[], force = false) => {
+    const openSymbols = Array.from(
+      new Set(items.filter((t) => t.status === 'open').map((t) => t.symbol))
+    );
+    if (openSymbols.length === 0) return;
+
+    setQuotesLoading(true);
+    try {
+      const latest = await fetchQuotes(openSymbols, force);
+      setQuotes((prev) => ({ ...prev, ...latest }));
+    } finally {
+      setQuotesLoading(false);
+    }
+  }, []);
+
+  const refreshAll = useCallback(
+    async (forceQuotes = false) => {
+      try {
+        const recovered = await ensureRecoveredFromSafeCopy();
+        if (recovered) setRecoveredFromSafeCopy(true);
+        const all = await listTrades();
+        setTrades(all);
+        await loadQuotesForTrades(all, forceQuotes);
+      } finally {
+        setLoading(false);
+      }
+    },
+    [loadQuotesForTrades]
+  );
+
+  useEffect(() => {
+    void initNotifications();
+    void refreshAll(false);
+  }, [refreshAll]);
+
+  const addTrade = useCallback(async (input: CreateTradeInput): Promise<Trade> => {
+    const created = await createTrade(input);
+
+    let finalTrade = created;
+    if (created.reminderEnabled) {
+      const reminderId = await scheduleSellReminder({
+        tradeId: created.id,
+        symbol: created.symbol,
+        buyPrice: created.buyPrice,
+        buyReason: created.buyReason,
+        estimatedSellAt: created.estimatedSellAt,
+      });
+      if (reminderId) {
+        const patched = await updateTrade(created.id, { reminderId });
+        if (patched) finalTrade = patched;
+      }
+    }
+
+    setTrades((prev) => [finalTrade, ...prev]);
+
+    void fetchQuote(finalTrade.symbol, false)
+      .then((q) => setQuotes((prev) => ({ ...prev, [q.symbol]: q })))
+      .catch(() => {});
+
+    return finalTrade;
+  }, []);
+
+  const editTrade = useCallback(
+    async (id: string, patch: UpdateTradeInput): Promise<Trade | null> => {
+      const existing = trades.find((t) => t.id === id);
+      const nextPatch: UpdateTradeInput = { ...patch };
+
+      const reminderToggled =
+        patch.reminderEnabled !== undefined ||
+        patch.estimatedSellAt !== undefined ||
+        patch.buyReason !== undefined;
+
+      if (existing && existing.status === 'open' && reminderToggled) {
+        await cancelReminder(existing.reminderId);
+        const shouldRemind = patch.reminderEnabled ?? existing.reminderEnabled;
+        if (shouldRemind) {
+          const reminderId = await scheduleSellReminder({
+            tradeId: id,
+            symbol: existing.symbol,
+            buyPrice: patch.buyPrice ?? existing.buyPrice,
+            buyReason: patch.buyReason ?? existing.buyReason,
+            estimatedSellAt: patch.estimatedSellAt ?? existing.estimatedSellAt,
+          });
+          nextPatch.reminderId = reminderId;
+        } else {
+          nextPatch.reminderId = null;
+        }
+      }
+
+      const updated = await updateTrade(id, nextPatch);
+      if (updated) {
+        setTrades((prev) => prev.map((t) => (t.id === id ? updated : t)));
+      }
+      return updated;
+    },
+    [trades]
+  );
+
+  const markTradeClosed = useCallback(
+    async (id: string, input: CloseTradeInput): Promise<Trade | null> => {
+      const existing = trades.find((t) => t.id === id);
+      if (existing?.reminderId) {
+        await cancelReminder(existing.reminderId);
+      }
+      const closed = await closeTrade(id, input);
+      if (closed) {
+        setTrades((prev) => prev.map((t) => (t.id === id ? closed : t)));
+      }
+      return closed;
+    },
+    [trades]
+  );
+
+  const reopenClosedTrade = useCallback(async (id: string): Promise<Trade | null> => {
+    const reopened = await reopenTrade(id);
+    if (reopened) {
+      setTrades((prev) => prev.map((t) => (t.id === id ? reopened : t)));
+      void fetchQuote(reopened.symbol, false)
+        .then((q) => setQuotes((prev) => ({ ...prev, [q.symbol]: q })))
+        .catch(() => {});
+    }
+    return reopened;
+  }, []);
+
+  const removeTrade = useCallback(
+    async (id: string): Promise<void> => {
+      const existing = trades.find((t) => t.id === id);
+      const existingNotes = await listTradeNotes(id);
+      if (existing?.reminderId) {
+        await cancelReminder(existing.reminderId);
+      }
+      await deleteTrade(id);
+      setTrades((prev) => prev.filter((t) => t.id !== id));
+      if (existing) {
+        setLastDeleted({ trade: existing, notes: existingNotes });
+      }
+    },
+    [trades]
+  );
+
+  const undoLastDelete = useCallback(async (): Promise<void> => {
+    if (!lastDeleted) return;
+    await restoreDeletedTrade(lastDeleted.trade, lastDeleted.notes);
+    setTrades((prev) => [lastDeleted.trade, ...prev]);
+    setLastDeleted(null);
+  }, [lastDeleted]);
+
+  const clearLastDelete = useCallback(() => {
+    setLastDeleted(null);
+  }, []);
+
+  const importBackup = useCallback(
+    async (
+      backup: Pick<HoldMyStockBackup, 'trades' | 'notes'>,
+      mode: 'merge' | 'replace'
+    ) => {
+      const result = await importBackupRecords(backup, mode);
+      const all = await listTrades();
+      setTrades(all);
+      void loadQuotesForTrades(all, false);
+      return result;
+    },
+    [loadQuotesForTrades]
+  );
+
+  const seedSamplePortfolio = useCallback(async () => {
+    const now = Date.now();
+    const DAY = 24 * 60 * 60 * 1000;
+    const sampleQuotes = await fetchQuotes(['AAPL', 'NVDA'], false).catch(
+      () => ({} as Record<string, QuoteSnapshot>)
+    );
+
+    const aaplPrice = sampleQuotes.AAPL?.price
+      ? Math.round(sampleQuotes.AAPL.price * 0.94 * 100) / 100
+      : 295.0;
+    const nvdaPrice = sampleQuotes.NVDA?.price
+      ? Math.round(sampleQuotes.NVDA.price * 0.92 * 100) / 100
+      : 145.0;
+
+    await addTrade({
+      symbol: 'AAPL',
+      companyName: sampleQuotes.AAPL?.companyName || 'Apple Inc.',
+      buyAt: now - 21 * DAY,
+      buyPrice: aaplPrice,
+      marketPriceAtBuy: aaplPrice,
+      priceSource: 'auto_intraday',
+      shares: 5,
+      buyReason:
+        'Services margin keeps compounding and iPhone upgrade cycle looks stronger into next earnings. Bought the pullback to hold through Q1 results.',
+      thesisTags: ['Long-Term Compounder', 'Earnings Play'],
+      estimatedSellAt: addMonths(now, 3),
+      estimatedSellLabel: 'After next earnings',
+      targetSellPrice: Math.round(aaplPrice * 1.18 * 100) / 100,
+      exitCondition: 'Re-evaluate if Services YoY growth slows below 10%.',
+      reminderEnabled: true,
+    });
+
+    await addTrade({
+      symbol: 'NVDA',
+      companyName: sampleQuotes.NVDA?.companyName || 'NVIDIA Corporation',
+      buyAt: now - 10 * DAY,
+      buyPrice: nvdaPrice,
+      marketPriceAtBuy: nvdaPrice,
+      priceSource: 'auto_intraday',
+      shares: 10,
+      buyReason:
+        'Hyperscaler AI capex guidance remains strong; bought on chip-sector volatility for a 6-month swing.',
+      thesisTags: ['AI / Tech', 'Dip Buy'],
+      estimatedSellAt: addMonths(now, 6),
+      estimatedSellLabel: '6 months',
+      targetSellPrice: Math.round(nvdaPrice * 1.25 * 100) / 100,
+      exitCondition: 'Cut if gross margin drops below 70% or data center demand stalls.',
+      reminderEnabled: true,
+    });
+  }, [addTrade]);
+
+  const openTrades = trades
+    .filter((t) => t.status === 'open')
+    .sort((a, b) => a.estimatedSellAt - b.estimatedSellAt);
+
+  const closedTrades = trades
+    .filter((t) => t.status === 'closed')
+    .sort((a, b) => (b.sellAt ?? b.updatedAt) - (a.sellAt ?? a.updatedAt));
+
+  return (
+    <TradesContext.Provider
+      value={{
+        trades,
+        openTrades,
+        closedTrades,
+        quotes,
+        loading,
+        quotesLoading,
+        recoveredFromSafeCopy,
+        lastDeleted,
+        refreshAll,
+        addTrade,
+        editTrade,
+        markTradeClosed,
+        reopenClosedTrade,
+        removeTrade,
+        undoLastDelete,
+        clearLastDelete,
+        importBackup,
+        seedSamplePortfolio,
+      }}>
+      {children}
+    </TradesContext.Provider>
+  );
+}
+
+export function useTrades(): TradesContextValue {
+  const ctx = useContext(TradesContext);
+  if (!ctx) {
+    throw new Error('useTrades must be used within TradesProvider');
+  }
+  return ctx;
+}

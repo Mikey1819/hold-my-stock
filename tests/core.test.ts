@@ -1,0 +1,271 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+
+import {
+  buildUnifiedEventsForTrades,
+  parseNasdaqDividends,
+  parseNasdaqEarnings,
+  parseUsCalendarDate,
+} from '../src/services/newsAndEvents.ts';
+import type { StockEvent, Trade, TradeNote } from '../src/types/trade.ts';
+import {
+  mergeBackups,
+  parseBackupPayload,
+  serializeBackup,
+  tradesToCsv,
+} from '../src/utils/backup.ts';
+import {
+  addMonths,
+  calculatePnl,
+  findNearestCandle,
+  getSellCountdown,
+  selectChartInterval,
+} from '../src/utils/pricing.ts';
+import { parseYahooRss } from '../src/utils/rss.ts';
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+test('selectChartInterval picks right granularity by age', () => {
+  const now = Date.UTC(2026, 11, 15, 16, 0, 0);
+  assert.equal(selectChartInterval(now - 2 * 60 * 1000, now), 'live');
+  assert.equal(selectChartInterval(now - 3 * DAY_MS, now), '1m');
+  assert.equal(selectChartInterval(now - 20 * DAY_MS, now), '15m');
+  assert.equal(selectChartInterval(now - 180 * DAY_MS, now), '60m');
+  assert.equal(selectChartInterval(now - 900 * DAY_MS, now), '1d');
+});
+
+test('findNearestCandle matches exact intraday candle and calculates day range', () => {
+  const baseSec = Math.floor(Date.UTC(2026, 11, 14, 15, 0, 0) / 1000);
+  const candles = {
+    timestampsSec: [baseSec, baseSec + 60, baseSec + 120],
+    opens: [240.0, 241.0, 242.0],
+    highs: [241.5, 243.25, 242.8],
+    lows: [239.5, 240.5, 241.1],
+    closes: [241.0, 242.4, 242.1],
+  };
+
+  const matched = findNearestCandle(candles, (baseSec + 65) * 1000, '1m');
+  assert.ok(matched);
+  assert.equal(matched.price, 242.4);
+  assert.equal(matched.isExactMarketHours, true);
+  assert.equal(matched.dayLow, 239.5);
+  assert.equal(matched.dayHigh, 243.25);
+});
+
+test('findNearestCandle falls back to prior close when market is closed (weekend)', () => {
+  const friCloseSec = Math.floor(Date.UTC(2026, 11, 11, 21, 0, 0) / 1000);
+  const monOpenSec = Math.floor(Date.UTC(2026, 11, 14, 14, 30, 0) / 1000);
+  const sunNoonMs = Date.UTC(2026, 11, 13, 12, 0, 0);
+
+  const matched = findNearestCandle(
+    {
+      timestampsSec: [friCloseSec, monOpenSec],
+      opens: [199.0, 205.0],
+      highs: [201.0, 206.0],
+      lows: [198.0, 204.0],
+      closes: [200.5, 205.5],
+    },
+    sunNoonMs,
+    '15m'
+  );
+
+  assert.ok(matched);
+  assert.equal(matched.price, 200.5);
+  assert.equal(matched.isExactMarketHours, false);
+});
+
+test('calculatePnl computes percentage and optional dollar P/L', () => {
+  const withShares = calculatePnl(100, 125, 10);
+  assert.equal(withShares.changePercent, 25);
+  assert.equal(withShares.costBasis, 1000);
+  assert.equal(withShares.currentValue, 1250);
+  assert.equal(withShares.dollarPnl, 250);
+
+  const withoutShares = calculatePnl(200, 180, null);
+  assert.equal(withoutShares.changePercent, -10);
+  assert.equal(withoutShares.dollarPnl, null);
+});
+
+test('getSellCountdown and addMonths handle edge cases', () => {
+  const now = Date.UTC(2026, 11, 15, 12, 0, 0);
+  assert.equal(getSellCountdown(now - 3 * DAY_MS, now).isOverdue, true);
+  assert.equal(getSellCountdown(now + 10 * DAY_MS, now).isSoon, true);
+  assert.equal(getSellCountdown(now + 90 * DAY_MS, now).isSoon, false);
+
+  // Jan 31 + 1 month -> Feb 28 (non-leap year 2026)
+  const jan31 = new Date(2026, 0, 31, 12, 0, 0).getTime();
+  const plus1 = new Date(addMonths(jan31, 1));
+  assert.equal(plus1.getMonth(), 1);
+  assert.equal(plus1.getDate(), 28);
+});
+
+test('parseYahooRss extracts and decodes headlines newest-first', () => {
+  const xml = `<?xml version="1.0" encoding="UTF-8"?>
+  <rss><channel>
+    <item>
+      <title><![CDATA[Apple &amp; AI: Older Headline]]></title>
+      <description>Summary &quot;one&quot;</description>
+      <link>https://finance.yahoo.com/news/1</link>
+      <pubDate>Mon, 14 Dec 2026 10:00:00 +0000</pubDate>
+      <guid>g1</guid>
+    </item>
+    <item>
+      <title>Newer Headline &#39;Live&#39;</title>
+      <description><![CDATA[<b>Bold</b> summary]]></description>
+      <link>https://finance.yahoo.com/news/2</link>
+      <pubDate>Tue, 15 Dec 2026 15:00:00 +0000</pubDate>
+      <guid>g2</guid>
+    </item>
+  </channel></rss>`;
+
+  const items = parseYahooRss(xml, 'aapl');
+  assert.equal(items.length, 2);
+  assert.equal(items[0].symbol, 'AAPL');
+  assert.equal(items[0].title, "Newer Headline 'Live'");
+  assert.equal(items[0].summary, 'Bold summary');
+  assert.equal(items[1].title, 'Apple & AI: Older Headline');
+  assert.equal(items[1].summary, 'Summary "one"');
+});
+
+test('parseNasdaqEarnings, parseNasdaqDividends & unified Radar events', () => {
+  const now = Date.UTC(2026, 11, 15, 12, 0, 0);
+
+  assert.equal(parseUsCalendarDate('02/04/2027'), Date.UTC(2027, 1, 4, 12, 0, 0));
+  assert.equal(parseUsCalendarDate('Feb 4, 2027'), Date.UTC(2027, 1, 4, 12, 0, 0));
+  assert.equal(parseUsCalendarDate('Jan 14, 2027'), Date.UTC(2027, 0, 14, 12, 0, 0));
+  assert.equal(parseUsCalendarDate('N/A'), null);
+
+  const earn = parseNasdaqEarnings(
+    'JPM',
+    {
+      data: {
+        announcement: 'Earnings announcement* for JPM: Jan 14, 2027',
+        reportText:
+          'JP Morgan is expected* to report earnings on 01/14/2027 before market open. The consensus EPS forecast for the quarter is $5.91.',
+      },
+    },
+    now
+  );
+  assert.ok(earn);
+  assert.equal(earn.kind, 'earnings');
+  assert.match(earn.subtitle ?? '', /Before market open/);
+  assert.match(earn.subtitle ?? '', /\$5\.91/);
+
+  const divs = parseNasdaqDividends(
+    'NVDA',
+    {
+      data: {
+        exDividendDate: '12/02/2026', // past -> skipped
+        dividendPaymentDate: '12/23/2026', // upcoming -> kept
+        yield: '0.81%',
+        annualizedDividend: '1',
+      },
+    },
+    now
+  );
+  assert.equal(divs.length, 1);
+  assert.equal(divs[0].kind, 'dividend_pay');
+
+  const sampleTrade: Trade = {
+    id: 'trd_1',
+    symbol: 'JPM',
+    companyName: 'JPMorgan Chase',
+    buyAt: now - 5 * DAY_MS,
+    buyPrice: 240,
+    marketPriceAtBuy: 240,
+    priceSource: 'auto_intraday',
+    shares: 5,
+    buyReason: 'Strong NII and valuation',
+    thesisTags: ['Undervalued'],
+    estimatedSellAt: Date.UTC(2027, 2, 1, 12, 0, 0),
+    estimatedSellLabel: '3 months',
+    targetSellPrice: 280,
+    exitCondition: null,
+    reminderEnabled: true,
+    reminderId: null,
+    status: 'open',
+    sellAt: null,
+    sellPrice: null,
+    sellReflection: null,
+    createdAt: now,
+    updatedAt: now,
+  };
+
+  const extMap: Record<string, StockEvent[]> = { JPM: [earn] };
+  const unified = buildUnifiedEventsForTrades([sampleTrade], extMap, now);
+  assert.equal(unified.length, 2);
+  assert.equal(unified[0].kind, 'earnings');
+  assert.equal(unified[0].beforeEstimatedSell, true);
+  assert.equal(unified[1].kind, 'estimated_sell');
+});
+
+test('backup serialize, parse, safe merge & CSV export preserve all data', () => {
+  const now = Date.UTC(2026, 11, 15, 12, 0, 0);
+  const tradeA: Trade = {
+    id: 'trd_a',
+    symbol: 'AAPL',
+    companyName: 'Apple Inc.',
+    buyAt: now - 10 * DAY_MS,
+    buyPrice: 300,
+    marketPriceAtBuy: 299.5,
+    priceSource: 'auto_intraday',
+    shares: 4,
+    buyReason: 'Services margin, "strong" cash flow',
+    thesisTags: ['Long-Term Compounder'],
+    estimatedSellAt: now + 90 * DAY_MS,
+    estimatedSellLabel: '3 months',
+    targetSellPrice: 360,
+    exitCondition: null,
+    reminderEnabled: true,
+    reminderId: 'old-notif',
+    status: 'open',
+    sellAt: null,
+    sellPrice: null,
+    sellReflection: null,
+    createdAt: now - 10 * DAY_MS,
+    updatedAt: now - 5 * DAY_MS,
+  };
+  const noteA: TradeNote = {
+    id: 'note_a',
+    tradeId: 'trd_a',
+    content: 'Beat estimates',
+    createdAt: now - 2 * DAY_MS,
+  };
+
+  const json = serializeBackup([tradeA], [noteA], now);
+  const parsed = parseBackupPayload(json);
+  assert.equal(parsed.trades.length, 1);
+  assert.equal(parsed.notes.length, 1);
+  assert.equal(parsed.trades[0].reminderId, null);
+
+  // Merge: incoming has an updated tradeA + brand new tradeB
+  const updatedA: Trade = {
+    ...tradeA,
+    buyReason: 'Updated thesis with newer timestamp',
+    updatedAt: now,
+  };
+  const tradeB: Trade = {
+    ...tradeA,
+    id: 'trd_b',
+    symbol: 'NVDA',
+    companyName: 'NVIDIA Corporation',
+    updatedAt: now,
+  };
+  const merged = mergeBackups([tradeA], [noteA], {
+    trades: [updatedA, tradeB],
+    notes: [noteA, { id: 'note_b', tradeId: 'trd_b', content: 'AI demand', createdAt: now }],
+  });
+  assert.equal(merged.trades.length, 2);
+  assert.equal(merged.addedTrades, 1);
+  assert.equal(merged.updatedTrades, 1);
+  assert.equal(merged.addedNotes, 1);
+  assert.equal(
+    merged.trades.find((t) => t.id === 'trd_a')?.buyReason,
+    'Updated thesis with newer timestamp'
+  );
+
+  // CSV escaping
+  const csv = tradesToCsv([tradeA]);
+  assert.match(csv, /^Symbol,Company,Status/);
+  assert.match(csv, /"Services margin, ""strong"" cash flow"/);
+});

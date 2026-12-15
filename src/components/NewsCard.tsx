@@ -1,0 +1,104 @@
+import React from 'react';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
+import * as WebBrowser from 'expo-web-browser';
+
+import { usePalette } from '@/hooks/use-palette';
+import type { StockNewsItem } from '@/types/trade';
+import { formatRelativeTime } from '@/utils/format';
+
+interface NewsCardProps {
+  item: StockNewsItem;
+  showTicker?: boolean;
+}
+
+export function NewsCard({ item, showTicker = true }: NewsCardProps) {
+  const c = usePalette();
+
+  const openArticle = async () => {
+    try {
+      await WebBrowser.openBrowserAsync(item.link);
+    } catch {
+      // Ignore if browser cannot open link
+    }
+  };
+
+  return (
+    <Pressable
+      onPress={openArticle}
+      style={({ pressed }) => [
+        styles.card,
+        {
+          backgroundColor: c.surface,
+          borderColor: c.border,
+          opacity: pressed ? 0.85 : 1,
+        },
+      ]}>
+      <View style={styles.metaRow}>
+        <View style={styles.metaLeft}>
+          {showTicker && (
+            <View style={[styles.tickerPill, { backgroundColor: c.accentSoft }]}>
+              <Text style={[styles.tickerText, { color: c.accent }]}>
+                {item.symbol}
+              </Text>
+            </View>
+          )}
+          <Text style={[styles.metaText, { color: c.textSecondary }]}>
+            {item.publisher} · {formatRelativeTime(item.publishedAt)}
+          </Text>
+        </View>
+        <Ionicons name="open-outline" size={14} color={c.textMuted} />
+      </View>
+
+      <Text style={[styles.title, { color: c.text }]}>{item.title}</Text>
+
+      {item.summary ? (
+        <Text numberOfLines={2} style={[styles.summary, { color: c.textSecondary }]}>
+          {item.summary}
+        </Text>
+      ) : null}
+    </Pressable>
+  );
+}
+
+const styles = StyleSheet.create({
+  card: {
+    borderRadius: 14,
+    borderWidth: 1,
+    padding: 13,
+    marginBottom: 10,
+    gap: 6,
+  },
+  metaRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+  },
+  metaLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    flex: 1,
+  },
+  tickerPill: {
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+    borderRadius: 6,
+  },
+  tickerText: {
+    fontSize: 11,
+    fontWeight: '800',
+  },
+  metaText: {
+    fontSize: 12,
+  },
+  title: {
+    fontSize: 15,
+    fontWeight: '700',
+    lineHeight: 20,
+  },
+  summary: {
+    fontSize: 13,
+    lineHeight: 18,
+  },
+});

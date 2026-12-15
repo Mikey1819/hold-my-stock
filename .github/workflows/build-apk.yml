@@ -1,0 +1,150 @@
+# Builds HoldMyStock's Android APK on GitHub and publishes it to Releases,
+# so your phone can download updates directly without a PC — keeping all SQLite data intact.
+name: Build APK
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'src/**'
+      - 'assets/**'
+      - 'plugins/**'
+      - 'tests/**'
+      - 'app.config.js'
+      - 'package.json'
+      - 'package-lock.json'
+      - '.github/workflows/build-apk.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-apk
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+          cache: gradle
+
+      # Same signing key as your PC (and My-Ledger), so Android installs every new
+      # APK directly over the existing app and keeps your local SQLite database.
+      - name: Restore signing key
+        env:
+          DEBUG_KEYSTORE: ${{ secrets.DEBUG_KEYSTORE }}
+        run: |
+          if [ -z "$DEBUG_KEYSTORE" ]; then
+            echo "::error::Missing DEBUG_KEYSTORE repository secret. Copy base64 of ~/.android/debug.keystore into Settings > Secrets > Actions > DEBUG_KEYSTORE."
+            exit 1
+          fi
+          mkdir -p ~/.android
+          printf '%s' "$DEBUG_KEYSTORE" | grep -v -- '-----' | tr -cd 'A-Za-z0-9+/=' > key.b64
+          if ! base64 -d key.b64 > ~/.android/debug.keystore 2>/dev/null \
+             || ! keytool -list -v -keystore ~/.android/debug.keystore -storepass android -alias androiddebugkey | grep -E 'SHA256:'; then
+            echo "::error::DEBUG_KEYSTORE is not a valid Android debug keystore"
+            rm -f key.b64
+            exit 1
+          fi
+          rm -f key.b64
+          echo "DEBUG_KEYSTORE_PATH=$HOME/.android/debug.keystore" >> "$GITHUB_ENV"
+          echo "EXPECTED_SHA256=$(keytool -list -v -keystore ~/.android/debug.keystore -storepass android -alias androiddebugkey \
+            | sed -n 's/.*SHA256: *//p' | head -1 | tr -d ':' | tr 'A-F' 'a-f')" >> "$GITHUB_ENV"
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Typecheck & unit tests
+        run: |
+          npm run typecheck
+          npm test
+
+      # Download currently published APK (if any) so we guarantee the new versionCode
+      # is strictly higher AND verify upgrade compatibility before publishing.
+      - name: Get currently published APK
+        id: old
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release download --repo "$GITHUB_REPOSITORY" --pattern HoldMyStock.apk --dir old-release 2>/dev/null; then
+            echo "found=true" >> "$GITHUB_OUTPUT"
+            AAPT2=$(ls -d "$ANDROID_HOME"/build-tools/*/aapt2 | sort -V | tail -1)
+            PREV_CODE=$("$AAPT2" dump badging old-release/HoldMyStock.apk | sed -n "s/.*versionCode='\([0-9]*\)'.*/\1/p" | head -1)
+            echo "prev_code=${PREV_CODE:-0}" >> "$GITHUB_OUTPUT"
+            echo "Previous release tag: $(gh release view --repo "$GITHUB_REPOSITORY" --json tagName -q .tagName) (versionCode=${PREV_CODE:-0})"
+          else
+            echo "found=false" >> "$GITHUB_OUTPUT"
+            echo "prev_code=0" >> "$GITHUB_OUTPUT"
+            echo "No previous release yet — this will be the initial APK."
+          fi
+
+      # Unified monotonic build number: minutes since 2026-01-01 UTC, guaranteed > previous versionCode.
+      # Matches build-apk.ps1 so PC builds and GitHub builds never conflict or downgrade!
+      - name: Compute monotonic build number
+        run: |
+          NOW_MIN=$(( ( $(date -u +%s) - $(date -u -d '2026-01-01 00:00:00' +%s) ) / 60 ))
+          PREV_CODE=${{ steps.old.outputs.prev_code }}
+          NEXT_CODE=$NOW_MIN
+          if [ "$NEXT_CODE" -le "$PREV_CODE" ]; then
+            NEXT_CODE=$(( PREV_CODE + 1 ))
+          fi
+          echo "BUILD_NUMBER=$NEXT_CODE" >> "$GITHUB_ENV"
+          echo "APP_VERSION=1.0.${{ github.run_number }}" >> "$GITHUB_ENV"
+          echo "Using versionCode=$NEXT_CODE (versionName=1.0.${{ github.run_number }})"
+
+      - name: Prebuild Android project
+        run: npx expo prebuild --platform android --clean --no-install
+
+      - name: Build release APK
+        working-directory: android
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleRelease --no-daemon
+          cp app/build/outputs/apk/release/app-release.apk ../HoldMyStock.apk
+
+      - name: Verify APK signing key
+        run: |
+          APKSIGNER=$(ls -d "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)
+          ACTUAL=$("$APKSIGNER" verify --print-certs HoldMyStock.apk | sed -n 's/.*SHA-256 digest: *//p' | head -1)
+          echo "APK signed with: $ACTUAL"
+          echo "Expected key:    $EXPECTED_SHA256"
+          if [ -z "$ACTUAL" ] || [ "$ACTUAL" != "$EXPECTED_SHA256" ]; then
+            echo "::error::APK signing key mismatch — refusing to publish an APK that cannot update in place."
+            exit 1
+          fi
+          echo "Signing key verified."
+
+      - name: Verify in-place update keeps your data
+        if: steps.old.outputs.found == 'true'
+        run: node tests/update-check.mjs old-release/HoldMyStock.apk HoldMyStock.apk
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: build-${{ env.BUILD_NUMBER }}
+          name: HoldMyStock v${{ env.APP_VERSION }} (build ${{ env.BUILD_NUMBER }})
+          body: |
+            Built from `${{ github.sha }}` on `${{ github.ref_name }}`.
+
+            **Verified before publishing:**
+            - TypeScript typecheck & unit tests passed
+            - Signed with your consistent `DEBUG_KEYSTORE` key
+            - Monotonic `versionCode` = `${{ env.BUILD_NUMBER }}`${{ steps.old.outputs.found == 'true' && ' (verified safe in-place upgrade over previous release — SQLite data preserved)' || '' }}
+
+            **On your Android phone:**
+            Tap **HoldMyStock.apk** below and open it to install directly over your current app (all your trades, reasons, and notes stay intact).
+          files: HoldMyStock.apk
+          make_latest: true
