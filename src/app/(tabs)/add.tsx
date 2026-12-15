@@ -7,7 +7,6 @@ import {
   Pressable,
   ScrollView,
   StyleSheet,
-  Switch,
   Text,
   TextInput,
   View,
@@ -15,6 +14,7 @@ import {
 import { useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 
+import { AppSwitch } from '@/components/AppSwitch';
 import { DateTimeField } from '@/components/DateTimeField';
 import { usePalette } from '@/hooks/use-palette';
 import { useSettings } from '@/hooks/use-settings';
@@ -794,12 +794,10 @@ export default function LogBuyScreen() {
                 Notify me on my estimated sell date and track news/events
               </Text>
             </View>
-            <Switch
+            <AppSwitch
               value={reminderEnabled}
               onValueChange={setReminderEnabled}
-              thumbColor="#FFFFFF"
-              ios_backgroundColor={c.border}
-              trackColor={{ false: c.border, true: c.accent }}
+              accessibilityLabel="Sell-date alert and News Radar"
             />
           </View>
         </View>

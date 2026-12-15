@@ -296,6 +296,7 @@ const styles = StyleSheet.create({
   currentPrice: {
     fontSize: 17,
     fontWeight: '800',
+    fontVariant: ['tabular-nums'],
   },
   mutedPrice: {
     fontSize: 13,
@@ -309,6 +310,7 @@ const styles = StyleSheet.create({
   pnlText: {
     fontSize: 12,
     fontWeight: '700',
+    fontVariant: ['tabular-nums'],
   },
   receiptRow: {
     flexDirection: 'row',

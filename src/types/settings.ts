@@ -1,6 +1,6 @@
 import { DEFAULT_THESIS_TAGS } from './trade';
 
-export type ThemePreference = 'system' | 'dark' | 'light';
+export type ThemePreference = 'system' | 'dark' | 'oled' | 'light';
 export type AccentId = 'teal' | 'emerald' | 'ocean' | 'violet' | 'amber' | 'rose';
 export type TextSizePreference = 'compact' | 'normal' | 'large';
 export type HoldingsSortMode = 'sell_date' | 'best_pnl' | 'newest';
@@ -46,7 +46,7 @@ export const REMINDER_HOUR_OPTIONS = [
   { hour: 21, label: '9:00 PM (Pre-US Open)' },
 ] as const;
 
-const VALID_THEMES = new Set<ThemePreference>(['system', 'dark', 'light']);
+const VALID_THEMES = new Set<ThemePreference>(['system', 'dark', 'oled', 'light']);
 const VALID_ACCENTS = new Set<AccentId>([
   'teal',
   'emerald',

@@ -37,18 +37,8 @@ export function EventCard({ event, onPress, onRemind, reminded }: EventCardProps
           ? 'Tomorrow'
           : `In ${daysAway}d`;
 
-  return (
-    <Pressable
-      onPress={onPress}
-      disabled={!onPress}
-      style={({ pressed }) => [
-        styles.card,
-        {
-          backgroundColor: c.surface,
-          borderColor: c.border,
-          opacity: pressed && onPress ? 0.85 : 1,
-        },
-      ]}>
+  const inner = (
+    <>
       <View style={styles.topRow}>
         <View style={[styles.badge, { backgroundColor: badge.bg }]}>
           <Ionicons name={badge.icon} size={12} color={badge.color} />
@@ -85,6 +75,7 @@ export function EventCard({ event, onPress, onRemind, reminded }: EventCardProps
         {onRemind && event.kind !== 'estimated_sell' && (
           <Pressable
             onPress={onRemind}
+            hitSlop={6}
             style={[
               styles.remindBtn,
               {
@@ -107,6 +98,33 @@ export function EventCard({ event, onPress, onRemind, reminded }: EventCardProps
           </Pressable>
         )}
       </View>
+    </>
+  );
+
+  if (!onPress) {
+    return (
+      <View
+        style={[
+          styles.card,
+          { backgroundColor: c.surface, borderColor: c.border },
+        ]}>
+        {inner}
+      </View>
+    );
+  }
+
+  return (
+    <Pressable
+      onPress={onPress}
+      style={({ pressed }) => [
+        styles.card,
+        {
+          backgroundColor: c.surface,
+          borderColor: c.border,
+          opacity: pressed ? 0.85 : 1,
+        },
+      ]}>
+      {inner}
     </Pressable>
   );
 }

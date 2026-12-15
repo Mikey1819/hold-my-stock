@@ -8,7 +8,6 @@ import {
   Pressable,
   ScrollView,
   StyleSheet,
-  Switch,
   Text,
   TextInput,
   View,
@@ -17,6 +16,7 @@ import * as Clipboard from 'expo-clipboard';
 import { Stack, useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 
+import { AppSwitch } from '@/components/AppSwitch';
 import { ACCENT_SWATCHES } from '@/constants/theme';
 import { DB_NAME, getSchemaVersion } from '@/db/client';
 import { listAllNotes } from '@/db/tradesRepo';
@@ -324,6 +324,7 @@ export default function SettingsScreen() {
               [
                 ['system', 'System'],
                 ['dark', 'Dark'],
+                ['oled', 'OLED'],
                 ['light', 'Light'],
               ] as [ThemePreference, string][]
             ).map(([mode, label]) => {
@@ -445,12 +446,10 @@ export default function SettingsScreen() {
               Masks position sizes & dollar P/L while keeping % gains visible
             </Text>
           </View>
-          <Switch
+          <AppSwitch
             value={settings.hideAmounts}
             onValueChange={(v) => void updateSettings({ hideAmounts: v })}
-            thumbColor="#FFFFFF"
-            ios_backgroundColor={c.border}
-            trackColor={{ false: c.border, true: c.accent }}
+            accessibilityLabel="Privacy Mode"
           />
         </View>
       </View>
@@ -580,14 +579,12 @@ export default function SettingsScreen() {
               Pre-toggles reminder ON when logging a new buy
             </Text>
           </View>
-          <Switch
+          <AppSwitch
             value={settings.defaultReminderEnabled}
             onValueChange={(v) =>
               void updateSettings({ defaultReminderEnabled: v })
             }
-            thumbColor="#FFFFFF"
-            ios_backgroundColor={c.border}
-            trackColor={{ false: c.border, true: c.accent }}
+            accessibilityLabel="Enable Sell-Date Alerts by Default"
           />
         </View>
       </View>

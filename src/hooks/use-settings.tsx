@@ -105,16 +105,19 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
     });
   }, [persist]);
 
+  const isOled = settings.theme === 'oled';
   const resolvedScheme: 'light' | 'dark' =
     settings.theme === 'system'
       ? systemScheme === 'dark'
         ? 'dark'
         : 'light'
-      : settings.theme;
+      : settings.theme === 'light'
+        ? 'light'
+        : 'dark';
 
   const palette = useMemo(
-    () => buildPalette(resolvedScheme, settings.accent),
-    [resolvedScheme, settings.accent]
+    () => buildPalette(resolvedScheme, settings.accent, isOled),
+    [resolvedScheme, settings.accent, isOled]
   );
 
   const fontScale = TEXT_SCALE_FACTORS[settings.textSize];

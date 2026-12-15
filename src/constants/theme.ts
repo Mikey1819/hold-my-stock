@@ -123,14 +123,26 @@ export interface AppColors {
 
 export function buildPalette(
   scheme: 'light' | 'dark',
-  accentId: AccentId = 'teal'
+  accentId: AccentId = 'teal',
+  oled = false
 ): AppColors {
   const base = Palette[scheme];
   const swatch =
     ACCENT_SWATCHES.find((s) => s.id === accentId) ?? ACCENT_SWATCHES[0];
   const accentSet = swatch[scheme];
+  const oledOverrides =
+    scheme === 'dark' && oled
+      ? {
+          bg: '#000000',
+          surface: '#0A0E14',
+          surfaceAlt: '#131922',
+          border: '#1F2937',
+          tabBar: '#000000',
+        }
+      : {};
   return {
     ...base,
+    ...oledOverrides,
     accent: accentSet.accent,
     accentSoft: accentSet.accentSoft,
     accentText: accentSet.accentText,

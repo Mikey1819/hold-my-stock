@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
+  Platform,
   Pressable,
   RefreshControl,
   ScrollView,
@@ -14,6 +15,12 @@ import { Ionicons } from '@expo/vector-icons';
 
 import { EventCard } from '@/components/EventCard';
 import { NewsCard } from '@/components/NewsCard';
+import {
+  loadEventAlerts,
+  removeEventAlert,
+  type SavedEventAlert,
+  saveEventAlert,
+} from '@/db/eventAlertsRepo';
 import { usePalette } from '@/hooks/use-palette';
 import { useSettings } from '@/hooks/use-settings';
 import { useTrades } from '@/hooks/use-trades';
@@ -22,7 +29,7 @@ import {
   fetchRadarBundle,
   getTrackedTradesForRadar,
 } from '@/services/newsAndEvents';
-import { scheduleEventReminder } from '@/services/notifications';
+import { cancelReminder, scheduleEventReminder } from '@/services/notifications';
 import type { StockEvent, StockNewsItem } from '@/types/trade';
 
 export default function RadarScreen() {
@@ -54,7 +61,11 @@ export default function RadarScreen() {
   const [selectedSymbol, setSelectedSymbol] = useState<string>('ALL');
   const [loading, setLoading] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
-  const [remindedIds, setRemindedIds] = useState<Record<string, boolean>>({});
+  const [savedAlerts, setSavedAlerts] = useState<Record<string, SavedEventAlert>>({});
+
+  useEffect(() => {
+    void loadEventAlerts().then(setSavedAlerts);
+  }, []);
 
   const loadRadar = useCallback(
     async (force = false) => {
@@ -110,20 +121,40 @@ export default function RadarScreen() {
     [news, selectedSymbol]
   );
 
-  const handleSetEventReminder = async (ev: StockEvent) => {
-    const id = await scheduleEventReminder({
+  const handleToggleEventReminder = async (ev: StockEvent) => {
+    if (savedAlerts[ev.id]) {
+      const { removed, alerts } = await removeEventAlert(ev.id);
+      if (removed?.notificationId) {
+        await cancelReminder(removed.notificationId);
+      }
+      setSavedAlerts(alerts);
+      return;
+    }
+
+    const notifId = await scheduleEventReminder({
       symbol: ev.symbol,
       title: ev.title,
       eventDateMs: ev.dateMs,
       subtitle: ev.subtitle,
       reminderHour: settings.reminderHour,
     });
-    if (id) {
-      setRemindedIds((prev) => ({ ...prev, [ev.id]: true }));
-      Alert.alert(
-        'Reminder Scheduled',
-        `We'll notify you 1 day before ${ev.title} (${ev.dateDisplay}).`
-      );
+
+    if (notifId || Platform.OS === 'web') {
+      const alerts = await saveEventAlert({
+        eventId: ev.id,
+        symbol: ev.symbol,
+        title: ev.title,
+        dateMs: ev.dateMs,
+        notificationId: notifId,
+        createdAt: Date.now(),
+      });
+      setSavedAlerts(alerts);
+      if (Platform.OS !== 'web') {
+        Alert.alert(
+          'Reminder Scheduled',
+          `We'll notify you 1 day before ${ev.title} (${ev.dateDisplay}).`
+        );
+      }
     } else {
       Alert.alert(
         'Notifications Unavailable',
@@ -251,7 +282,7 @@ export default function RadarScreen() {
           <EventCard
             key={ev.id}
             event={ev}
-            reminded={!!remindedIds[ev.id]}
+            reminded={!!savedAlerts[ev.id]}
             onPress={
               ev.tradeId
                 ? () =>
@@ -263,7 +294,7 @@ export default function RadarScreen() {
             }
             onRemind={
               ev.kind !== 'estimated_sell'
-                ? () => void handleSetEventReminder(ev)
+                ? () => void handleToggleEventReminder(ev)
                 : undefined
             }
           />

@@ -99,6 +99,9 @@ export function StockPriceChart({ trade, refreshNonce = 0 }: StockPriceChartProp
   const lineColor =
     geom && geom.lastPrice >= trade.buyPrice ? c.profit : c.loss;
 
+  const activeRangeLabel =
+    CHART_RANGES.find((r) => r.id === range)?.label ?? range.toUpperCase();
+
   return (
     <View
       style={[
@@ -113,11 +116,12 @@ export function StockPriceChart({ trade, refreshNonce = 0 }: StockPriceChartProp
           </Text>
           {geom && (
             <Text style={[styles.subText, { color: c.textSecondary }]}>
-              {range.toUpperCase()} change:{' '}
+              {activeRangeLabel} change:{' '}
               <Text
                 style={{
                   color: geom.periodChangePct >= 0 ? c.profit : c.loss,
                   fontWeight: '700',
+                  fontVariant: ['tabular-nums'],
                 }}>
                 {formatPercent(geom.periodChangePct)}
               </Text>
@@ -273,7 +277,7 @@ export function StockPriceChart({ trade, refreshNonce = 0 }: StockPriceChartProp
               </Text>
               {!geom.buyPin.inRange && (
                 <Text style={[styles.axisText, { color: c.accent }]}>
-                  ← Bought before {range.toUpperCase()} window
+                  ← Bought before {activeRangeLabel} window
                 </Text>
               )}
             </View>
@@ -378,6 +382,7 @@ const styles = StyleSheet.create({
   axisText: {
     fontSize: 11,
     fontWeight: '600',
+    fontVariant: ['tabular-nums'],
   },
   legendRow: {
     flexDirection: 'row',

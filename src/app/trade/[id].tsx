@@ -8,7 +8,6 @@ import {
   RefreshControl,
   ScrollView,
   StyleSheet,
-  Switch,
   Text,
   TextInput,
   View,
@@ -17,10 +16,17 @@ import * as Clipboard from 'expo-clipboard';
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 
+import { AppSwitch } from '@/components/AppSwitch';
 import { DateTimeField } from '@/components/DateTimeField';
 import { EventCard } from '@/components/EventCard';
 import { NewsCard } from '@/components/NewsCard';
 import { StockPriceChart } from '@/components/StockPriceChart';
+import {
+  loadEventAlerts,
+  removeEventAlert,
+  type SavedEventAlert,
+  saveEventAlert,
+} from '@/db/eventAlertsRepo';
 import { addTradeNote, deleteTradeNote, listTradeNotes } from '@/db/tradesRepo';
 import { usePalette } from '@/hooks/use-palette';
 import { useSettings } from '@/hooks/use-settings';
@@ -31,7 +37,7 @@ import {
   fetchStockNews,
   fetchStockUpcomingEvents,
 } from '@/services/newsAndEvents';
-import { scheduleEventReminder } from '@/services/notifications';
+import { cancelReminder, scheduleEventReminder } from '@/services/notifications';
 import type {
   QuoteSnapshot,
   StockEvent,
@@ -74,7 +80,11 @@ export default function TradeDetailScreen() {
   const [loadingIntel, setLoadingIntel] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [refreshNonce, setRefreshNonce] = useState(0);
-  const [remindedIds, setRemindedIds] = useState<Record<string, boolean>>({});
+  const [savedAlerts, setSavedAlerts] = useState<Record<string, SavedEventAlert>>({});
+
+  useEffect(() => {
+    void loadEventAlerts().then(setSavedAlerts);
+  }, []);
 
   // Close Position Modal
   const [closeModalVisible, setCloseModalVisible] = useState(false);
@@ -273,7 +283,16 @@ export default function TradeDetailScreen() {
     );
   };
 
-  const handleSetEventAlert = async (ev: StockEvent) => {
+  const handleToggleEventAlert = async (ev: StockEvent) => {
+    if (savedAlerts[ev.id]) {
+      const { removed, alerts } = await removeEventAlert(ev.id);
+      if (removed?.notificationId) {
+        await cancelReminder(removed.notificationId);
+      }
+      setSavedAlerts(alerts);
+      return;
+    }
+
     const notifId = await scheduleEventReminder({
       symbol: ev.symbol,
       title: ev.title,
@@ -281,12 +300,22 @@ export default function TradeDetailScreen() {
       subtitle: ev.subtitle,
       reminderHour: settings.reminderHour,
     });
-    if (notifId) {
-      setRemindedIds((prev) => ({ ...prev, [ev.id]: true }));
-      Alert.alert(
-        'Event Alert Set',
-        `Reminder set for 1 day before ${ev.title} (${ev.dateDisplay}).`
-      );
+    if (notifId || Platform.OS === 'web') {
+      const alerts = await saveEventAlert({
+        eventId: ev.id,
+        symbol: ev.symbol,
+        title: ev.title,
+        dateMs: ev.dateMs,
+        notificationId: notifId,
+        createdAt: Date.now(),
+      });
+      setSavedAlerts(alerts);
+      if (Platform.OS !== 'web') {
+        Alert.alert(
+          'Event Alert Set',
+          `Reminder set for 1 day before ${ev.title} (${ev.dateDisplay}).`
+        );
+      }
     } else {
       Alert.alert(
         'Notifications Unavailable',
@@ -559,12 +588,10 @@ export default function TradeDetailScreen() {
                   Local reminder on {formatDateShort(trade.estimatedSellAt)}
                 </Text>
               </View>
-              <Switch
+              <AppSwitch
                 value={trade.reminderEnabled}
                 onValueChange={handleToggleReminder}
-                thumbColor="#FFFFFF"
-                ios_backgroundColor={c.border}
-                trackColor={{ false: c.border, true: c.accent }}
+                accessibilityLabel="Sell-date alert and Radar tracking"
               />
             </View>
           )}
@@ -633,10 +660,10 @@ export default function TradeDetailScreen() {
               <EventCard
                 key={ev.id}
                 event={ev}
-                reminded={!!remindedIds[ev.id]}
+                reminded={!!savedAlerts[ev.id]}
                 onRemind={
                   ev.kind !== 'estimated_sell'
-                    ? () => void handleSetEventAlert(ev)
+                    ? () => void handleToggleEventAlert(ev)
                     : undefined
                 }
               />

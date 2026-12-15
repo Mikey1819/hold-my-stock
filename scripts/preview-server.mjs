@@ -90,19 +90,39 @@ const server = http.createServer(async (req, res) => {
 
       try {
         const result = await runForHost(targetUrl.hostname, async () => {
-          const upstream = await fetch(cacheKey, {
-            headers: {
-              'User-Agent':
-                'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
-              Accept: 'application/json, application/xml, text/xml, */*',
-              'Accept-Language': 'en-US,en;q=0.9',
-            },
-            signal: AbortSignal.timeout(7000),
-          });
-          const body = Buffer.from(await upstream.arrayBuffer());
-          const contentType =
-            upstream.headers.get('content-type') || 'application/octet-stream';
-          return { status: upstream.status, contentType, body };
+          const isNasdaq = targetUrl.hostname === 'api.nasdaq.com';
+          const upstreamHeaders = {
+            'User-Agent':
+              'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+            Accept: 'application/json, application/xml, text/xml, */*',
+            'Accept-Language': 'en-US,en;q=0.9',
+            ...(isNasdaq
+              ? {
+                  Origin: 'https://www.nasdaq.com',
+                  Referer: 'https://www.nasdaq.com/',
+                }
+              : {}),
+          };
+
+          let lastErr;
+          for (let attempt = 0; attempt <= (isNasdaq ? 1 : 0); attempt++) {
+            try {
+              const upstream = await fetch(cacheKey, {
+                headers: upstreamHeaders,
+                signal: AbortSignal.timeout(7000),
+              });
+              const body = Buffer.from(await upstream.arrayBuffer());
+              const contentType =
+                upstream.headers.get('content-type') || 'application/octet-stream';
+              return { status: upstream.status, contentType, body };
+            } catch (err) {
+              lastErr = err;
+              if (attempt === 0 && isNasdaq) {
+                await new Promise((r) => setTimeout(r, 400));
+              }
+            }
+          }
+          throw lastErr;
         });
 
         if (result.status >= 200 && result.status < 300) {

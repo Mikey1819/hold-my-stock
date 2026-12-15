@@ -1,4 +1,4 @@
-const DEFAULT_HEADERS = {
+const DEFAULT_HEADERS: Record<string, string> = {
   'User-Agent':
     'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
   Accept: 'application/json, application/xml, text/xml, */*',
@@ -6,6 +6,17 @@ const DEFAULT_HEADERS = {
 };
 
 const DEFAULT_TIMEOUT_MS = 8000;
+
+function headersForUrl(url: string): Record<string, string> {
+  if (url.includes('api.nasdaq.com')) {
+    return {
+      ...DEFAULT_HEADERS,
+      Origin: 'https://www.nasdaq.com',
+      Referer: 'https://www.nasdaq.com/',
+    };
+  }
+  return DEFAULT_HEADERS;
+}
 
 function resolveRequestUrl(url: string): {
   target: string;
@@ -32,7 +43,7 @@ function resolveRequestUrl(url: string): {
 
   return {
     target: url,
-    headers: DEFAULT_HEADERS,
+    headers: headersForUrl(url),
   };
 }
 
@@ -63,6 +74,26 @@ export async function httpGetJson<T>(
 ): Promise<T> {
   const res = await fetchWithTimeout(url, timeoutMs);
   return (await res.json()) as T;
+}
+
+export async function httpGetJsonWithRetry<T>(
+  url: string,
+  timeoutMs = DEFAULT_TIMEOUT_MS,
+  retries = 1,
+  backoffMs = 450
+): Promise<T> {
+  let lastErr: unknown;
+  for (let attempt = 0; attempt <= retries; attempt++) {
+    try {
+      return await httpGetJson<T>(url, timeoutMs);
+    } catch (err) {
+      lastErr = err;
+      if (attempt < retries) {
+        await new Promise((r) => setTimeout(r, backoffMs * (attempt + 1)));
+      }
+    }
+  }
+  throw lastErr;
 }
 
 export async function httpGetText(

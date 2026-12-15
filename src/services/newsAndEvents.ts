@@ -1,7 +1,7 @@
 import type { StockEvent, StockNewsItem, Trade } from '../types/trade';
 import { formatDateShort } from '../utils/format';
 import { parseYahooRss } from '../utils/rss';
-import { httpGetJson, httpGetText } from './http';
+import { httpGetJson, httpGetJsonWithRetry, httpGetText } from './http';
 
 const CACHE_TTL_MS = 5 * 60 * 1000;
 const newsCache = new Map<string, { data: StockNewsItem[]; fetchedAt: number }>();
@@ -287,11 +287,12 @@ export async function fetchStockUpcomingEvents(
 
   const events: StockEvent[] = [];
 
-  // Query Nasdaq earnings then dividends sequentially to avoid Akamai burst throttling
+  // Query Nasdaq earnings then dividends sequentially with automatic retry on transient Akamai drops
   try {
-    const earnPayload = await httpGetJson<NasdaqEarningsPayload>(
+    const earnPayload = await httpGetJsonWithRetry<NasdaqEarningsPayload>(
       `https://api.nasdaq.com/api/analyst/${encodeURIComponent(sym)}/earnings-date`,
-      7000
+      7000,
+      1
     );
     const earnEvent = parseNasdaqEarnings(sym, earnPayload);
     if (earnEvent) events.push(earnEvent);
@@ -300,9 +301,10 @@ export async function fetchStockUpcomingEvents(
   }
 
   try {
-    const divPayload = await httpGetJson<NasdaqDividendsPayload>(
+    const divPayload = await httpGetJsonWithRetry<NasdaqDividendsPayload>(
       `https://api.nasdaq.com/api/quote/${encodeURIComponent(sym)}/dividends?assetclass=stocks`,
-      7000
+      7000,
+      1
     );
     events.push(...parseNasdaqDividends(sym, divPayload));
   } catch {

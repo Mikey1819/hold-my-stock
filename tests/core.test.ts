@@ -325,6 +325,11 @@ test('personalization settings normalize defensively and round-trip through back
   assert.equal(parsed.settings?.accent, 'violet');
   assert.equal(parsed.settings?.reminderHour, 21);
   assert.equal(parsed.settings?.displayName, 'Mikey');
+
+  // OLED true-black theme mode supported
+  const oled = normalizeUserSettings({ theme: 'oled', accent: 'emerald' });
+  assert.equal(oled.theme, 'oled');
+  assert.equal(oled.accent, 'emerald');
 });
 
 test('chartSeries computes buy pin, target line, sell pin, and hold progress accurately', () => {
