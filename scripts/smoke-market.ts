@@ -1,5 +1,6 @@
 import {
   fetchPriceAtTimestamp,
+  fetchPriceHistory,
   fetchQuote,
   searchUsStocks,
 } from '../src/services/marketData.ts';
@@ -46,6 +47,11 @@ async function main() {
     `   NVDA news (${news.length}):`,
     news.map((n) => `[${n.publisher}] ${n.title}`)
   );
+
+  console.log('6) Testing price history series (AAPL 1mo & 6mo)...');
+  const hist1m = await fetchPriceHistory('AAPL', '1mo', true);
+  const hist6m = await fetchPriceHistory('AAPL', '6mo', true);
+  console.log(`   AAPL 1mo points=${hist1m.length}, 6mo points=${hist6m.length}`);
 }
 
 main().catch((err) => {

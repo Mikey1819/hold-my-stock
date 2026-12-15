@@ -797,6 +797,8 @@ export default function LogBuyScreen() {
             <Switch
               value={reminderEnabled}
               onValueChange={setReminderEnabled}
+              thumbColor="#FFFFFF"
+              ios_backgroundColor={c.border}
               trackColor={{ false: c.border, true: c.accent }}
             />
           </View>

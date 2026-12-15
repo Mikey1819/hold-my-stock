@@ -14,6 +14,7 @@ import {
   View,
 } from 'react-native';
 import * as Clipboard from 'expo-clipboard';
+import { Stack, useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 
 import { ACCENT_SWATCHES } from '@/constants/theme';
@@ -45,6 +46,7 @@ import { formatDateTime } from '@/utils/format';
 
 export default function SettingsScreen() {
   const c = usePalette();
+  const router = useRouter();
   const {
     settings,
     resolvedScheme,
@@ -237,10 +239,28 @@ export default function SettingsScreen() {
   };
 
   return (
-    <ScrollView
-      style={{ flex: 1, backgroundColor: c.bg }}
-      contentContainerStyle={styles.content}
-      keyboardShouldPersistTaps="handled">
+    <>
+      <Stack.Screen
+        options={{
+          title: 'Settings & Backup',
+          headerLeft: !router.canGoBack()
+            ? () => (
+                <Pressable
+                  onPress={() => router.replace('/')}
+                  style={{ flexDirection: 'row', alignItems: 'center', gap: 4, paddingRight: 12 }}>
+                  <Ionicons name="chevron-back" size={20} color={c.accent} />
+                  <Text style={{ color: c.accent, fontWeight: '700', fontSize: 15 }}>
+                    Holdings
+                  </Text>
+                </Pressable>
+              )
+            : undefined,
+        }}
+      />
+      <ScrollView
+        style={{ flex: 1, backgroundColor: c.bg }}
+        contentContainerStyle={styles.content}
+        keyboardShouldPersistTaps="handled">
       {/* 1. Appearance & Personalization */}
       <View
         style={[
@@ -428,6 +448,8 @@ export default function SettingsScreen() {
           <Switch
             value={settings.hideAmounts}
             onValueChange={(v) => void updateSettings({ hideAmounts: v })}
+            thumbColor="#FFFFFF"
+            ios_backgroundColor={c.border}
             trackColor={{ false: c.border, true: c.accent }}
           />
         </View>
@@ -563,6 +585,8 @@ export default function SettingsScreen() {
             onValueChange={(v) =>
               void updateSettings({ defaultReminderEnabled: v })
             }
+            thumbColor="#FFFFFF"
+            ios_backgroundColor={c.border}
             trackColor={{ false: c.border, true: c.accent }}
           />
         </View>
@@ -937,6 +961,7 @@ export default function SettingsScreen() {
         </View>
       </Modal>
     </ScrollView>
+    </>
   );
 }
 

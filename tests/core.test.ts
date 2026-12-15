@@ -19,6 +19,11 @@ import {
   tradesToCsv,
 } from '../src/utils/backup.ts';
 import {
+  chooseDefaultChartRange,
+  computeChartGeometry,
+  computeHoldProgress,
+} from '../src/utils/chartSeries.ts';
+import {
   addMonths,
   calculatePnl,
   findNearestCandle,
@@ -320,4 +325,58 @@ test('personalization settings normalize defensively and round-trip through back
   assert.equal(parsed.settings?.accent, 'violet');
   assert.equal(parsed.settings?.reminderHour, 21);
   assert.equal(parsed.settings?.displayName, 'Mikey');
+});
+
+test('chartSeries computes buy pin, target line, sell pin, and hold progress accurately', () => {
+  const now = Date.UTC(2026, 11, 16, 0, 0, 0);
+  assert.equal(chooseDefaultChartRange(now - 10 * DAY_MS, now), '1mo');
+  assert.equal(chooseDefaultChartRange(now - 45 * DAY_MS, now), '3mo');
+  assert.equal(chooseDefaultChartRange(now - 120 * DAY_MS, now), '6mo');
+  assert.equal(chooseDefaultChartRange(now - 300 * DAY_MS, now), '1y');
+
+  const points = [
+    { tsMs: now - 20 * DAY_MS, price: 100 },
+    { tsMs: now - 10 * DAY_MS, price: 110 },
+    { tsMs: now, price: 120 },
+  ];
+
+  const geom = computeChartGeometry({
+    points,
+    width: 320,
+    height: 160,
+    buyAt: now - 10 * DAY_MS,
+    buyPrice: 108,
+    targetSellPrice: 140,
+    sellAt: null,
+    sellPrice: null,
+  });
+  assert.ok(geom);
+  assert.equal(geom.buyPin.inRange, true);
+  assert.ok(geom.targetLineY !== null);
+  assert.ok(geom.targetLineY < geom.buyLineY); // Higher target price sits higher (smaller Y)
+  assert.equal(geom.periodChangePct, 20);
+  assert.match(geom.linePath, /^M /);
+  assert.match(geom.areaPath, /Z$/);
+
+  // Older buy outside visible range marks inRange = false
+  const olderGeom = computeChartGeometry({
+    points,
+    width: 320,
+    height: 160,
+    buyAt: now - 90 * DAY_MS,
+    buyPrice: 90,
+    targetSellPrice: 1000, // >2.5x max -> excluded so curve isn't squashed
+    sellAt: now - 2 * DAY_MS,
+    sellPrice: 118,
+  });
+  assert.ok(olderGeom);
+  assert.equal(olderGeom.buyPin.inRange, false);
+  assert.equal(olderGeom.targetLineY, null);
+  assert.ok(olderGeom.sellPin && olderGeom.sellPin.inRange);
+
+  const hp = computeHoldProgress(now - 20 * DAY_MS, now + 80 * DAY_MS, now);
+  assert.equal(hp.elapsedDays, 20);
+  assert.equal(hp.totalDays, 100);
+  assert.equal(hp.isOverdue, false);
+  assert.ok(Math.abs(hp.ratio - 0.2) < 0.01);
 });

@@ -20,6 +20,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { DateTimeField } from '@/components/DateTimeField';
 import { EventCard } from '@/components/EventCard';
 import { NewsCard } from '@/components/NewsCard';
+import { StockPriceChart } from '@/components/StockPriceChart';
 import { addTradeNote, deleteTradeNote, listTradeNotes } from '@/db/tradesRepo';
 import { usePalette } from '@/hooks/use-palette';
 import { useSettings } from '@/hooks/use-settings';
@@ -37,6 +38,7 @@ import type {
   StockNewsItem,
   TradeNote,
 } from '@/types/trade';
+import { computeHoldProgress } from '@/utils/chartSeries';
 import {
   formatCurrency,
   formatDateShort,
@@ -71,6 +73,7 @@ export default function TradeDetailScreen() {
   const [newNote, setNewNote] = useState('');
   const [loadingIntel, setLoadingIntel] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
+  const [refreshNonce, setRefreshNonce] = useState(0);
   const [remindedIds, setRemindedIds] = useState<Record<string, boolean>>({});
 
   // Close Position Modal
@@ -144,6 +147,9 @@ export default function TradeDetailScreen() {
     isClosed ? trade.sellAt ?? Date.now() : Date.now()
   );
   const countdown = !isClosed ? getSellCountdown(trade.estimatedSellAt) : null;
+  const holdProgress = !isClosed
+    ? computeHoldProgress(trade.buyAt, trade.estimatedSellAt)
+    : null;
 
   const openCloseModal = () => {
     setSellAt(Date.now());
@@ -294,6 +300,18 @@ export default function TradeDetailScreen() {
       <Stack.Screen
         options={{
           title: `${trade.symbol} · ${isClosed ? 'Closed' : 'Holding'}`,
+          headerLeft: !router.canGoBack()
+            ? () => (
+                <Pressable
+                  onPress={() => router.replace('/')}
+                  style={{ flexDirection: 'row', alignItems: 'center', gap: 4, paddingRight: 12 }}>
+                  <Ionicons name="chevron-back" size={20} color={c.accent} />
+                  <Text style={{ color: c.accent, fontWeight: '700', fontSize: 15 }}>
+                    Holdings
+                  </Text>
+                </Pressable>
+              )
+            : undefined,
         }}
       />
 
@@ -305,6 +323,7 @@ export default function TradeDetailScreen() {
             refreshing={refreshing}
             onRefresh={() => {
               setRefreshing(true);
+              setRefreshNonce((n) => n + 1);
               void loadStockDetails(true);
             }}
             tintColor={c.accent}
@@ -420,7 +439,41 @@ export default function TradeDetailScreen() {
               </Text>
             </View>
           </View>
+
+          {/* Holding Horizon Progress Bar */}
+          {holdProgress && (
+            <View style={styles.holdProgressWrap}>
+              <View style={styles.holdProgressRow}>
+                <Text style={[styles.holdProgressLabel, { color: c.textSecondary }]}>
+                  Hold timeline · {holdProgress.elapsedDays}d / {holdProgress.totalDays}d
+                </Text>
+                <Text
+                  style={[
+                    styles.holdProgressPct,
+                    { color: holdProgress.isOverdue ? c.loss : c.accent },
+                  ]}>
+                  {holdProgress.isOverdue
+                    ? 'Past planned sell date'
+                    : `${Math.round(holdProgress.ratio * 100)}% elapsed`}
+                </Text>
+              </View>
+              <View style={[styles.progressTrack, { backgroundColor: c.surfaceAlt }]}>
+                <View
+                  style={[
+                    styles.progressFill,
+                    {
+                      width: `${Math.max(3, Math.round(holdProgress.ratio * 100))}%`,
+                      backgroundColor: holdProgress.isOverdue ? c.loss : c.accent,
+                    },
+                  ]}
+                />
+              </View>
+            </View>
+          )}
         </View>
+
+        {/* Interactive Price Chart with Buy & Target Pins */}
+        <StockPriceChart trade={trade} refreshNonce={refreshNonce} />
 
         {/* Why I Bought */}
         <View
@@ -509,6 +562,8 @@ export default function TradeDetailScreen() {
               <Switch
                 value={trade.reminderEnabled}
                 onValueChange={handleToggleReminder}
+                thumbColor="#FFFFFF"
+                ios_backgroundColor={c.border}
                 trackColor={{ false: c.border, true: c.accent }}
               />
             </View>
@@ -753,7 +808,41 @@ export default function TradeDetailScreen() {
               </Pressable>
             </View>
           </View>
+
+          {/* Holding Horizon Progress Bar */}
+          {holdProgress && (
+            <View style={styles.holdProgressWrap}>
+              <View style={styles.holdProgressRow}>
+                <Text style={[styles.holdProgressLabel, { color: c.textSecondary }]}>
+                  Hold timeline · {holdProgress.elapsedDays}d / {holdProgress.totalDays}d
+                </Text>
+                <Text
+                  style={[
+                    styles.holdProgressPct,
+                    { color: holdProgress.isOverdue ? c.loss : c.accent },
+                  ]}>
+                  {holdProgress.isOverdue
+                    ? 'Past planned sell date'
+                    : `${Math.round(holdProgress.ratio * 100)}% elapsed`}
+                </Text>
+              </View>
+              <View style={[styles.progressTrack, { backgroundColor: c.surfaceAlt }]}>
+                <View
+                  style={[
+                    styles.progressFill,
+                    {
+                      width: `${Math.max(3, Math.round(holdProgress.ratio * 100))}%`,
+                      backgroundColor: holdProgress.isOverdue ? c.loss : c.accent,
+                    },
+                  ]}
+                />
+              </View>
+            </View>
+          )}
         </View>
+
+        {/* Interactive Price Chart with Buy & Target Pins */}
+        <StockPriceChart trade={trade} refreshNonce={refreshNonce} />
       </Modal>
 
       {/* Edit Thesis Modal */}
@@ -949,6 +1038,32 @@ const styles = StyleSheet.create({
   metaSub: {
     fontSize: 12,
     fontWeight: '600',
+  },
+  holdProgressWrap: {
+    gap: 5,
+    paddingTop: 4,
+  },
+  holdProgressRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+  },
+  holdProgressLabel: {
+    fontSize: 11,
+    fontWeight: '600',
+  },
+  holdProgressPct: {
+    fontSize: 11,
+    fontWeight: '700',
+  },
+  progressTrack: {
+    height: 6,
+    borderRadius: 999,
+    overflow: 'hidden',
+  },
+  progressFill: {
+    height: '100%',
+    borderRadius: 999,
   },
   cardHeader: {
     flexDirection: 'row',

@@ -3,6 +3,11 @@ import type {
   QuoteSnapshot,
   StockSearchResult,
 } from '../types/trade';
+import {
+  CHART_RANGES,
+  type ChartRange,
+  type PricePoint,
+} from '../utils/chartSeries';
 import { formatCurrency, formatDateShort, formatTimeShort } from '../utils/format';
 import {
   type ChartIntervalChoice,
@@ -36,7 +41,9 @@ const US_EXCHANGE_LABELS = new Set([
 ]);
 
 const QUOTE_CACHE_TTL_MS = 60 * 1000;
+const HISTORY_CACHE_TTL_MS = 5 * 60 * 1000;
 const quoteCache = new Map<string, { data: QuoteSnapshot; fetchedAt: number }>();
+const historyCache = new Map<string, { data: PricePoint[]; fetchedAt: number }>();
 
 const fetchJson = httpGetJson;
 
@@ -311,4 +318,58 @@ export async function fetchPriceAtTimestamp(
     isExactMarketHours: matched.isExactMarketHours,
     note,
   };
+}
+
+export async function fetchPriceHistory(
+  symbol: string,
+  range: ChartRange,
+  forceRefresh = false
+): Promise<PricePoint[]> {
+  const sym = symbol.trim().toUpperCase();
+  const cacheKey = `${sym}:${range}`;
+  const cached = historyCache.get(cacheKey);
+  if (
+    !forceRefresh &&
+    cached &&
+    Date.now() - cached.fetchedAt < HISTORY_CACHE_TTL_MS
+  ) {
+    return cached.data;
+  }
+
+  const spec = CHART_RANGES.find((r) => r.id === range) ?? CHART_RANGES[1];
+  const url = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(
+    sym
+  )}?range=${spec.id}&interval=${spec.interval}`;
+
+  const data = await fetchJson<YahooChartResponse>(url);
+  const result = data.chart?.result?.[0];
+  const timestamps = result?.timestamp ?? [];
+  const closes = result?.indicators?.quote?.[0]?.close ?? [];
+  const opens = result?.indicators?.quote?.[0]?.open ?? [];
+
+  const points: PricePoint[] = [];
+  for (let i = 0; i < timestamps.length; i++) {
+    const sec = timestamps[i];
+    const close = closes[i];
+    const open = opens[i];
+    const price =
+      typeof close === 'number' && Number.isFinite(close)
+        ? close
+        : typeof open === 'number' && Number.isFinite(open)
+          ? open
+          : null;
+    if (typeof sec === 'number' && price !== null && price > 0) {
+      points.push({ tsMs: sec * 1000, price: roundPrice(price) });
+    }
+  }
+
+  // Downsample gently if 1M hourly returns >140 points so SVG path stays snappy
+  let sampled = points;
+  if (points.length > 140) {
+    const step = Math.ceil(points.length / 120);
+    sampled = points.filter((_, idx) => idx % step === 0 || idx === points.length - 1);
+  }
+
+  historyCache.set(cacheKey, { data: sampled, fetchedAt: Date.now() });
+  return sampled;
 }
