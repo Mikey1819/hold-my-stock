@@ -946,3 +946,43 @@ test('quick-pick tickers, default target upside % & signing plugin Gradle regex 
   assert.match(patched, /debug \{\s+signingConfig signingConfigs\.debug/);
   assert.match(patched, /release \{\s+\/\/ comment\s+signingConfig signingConfigs\.release/);
 });
+
+test('backup round-trip syncs eventAlerts, prunes expired alerts & clears stale notificationId', () => {
+  const now = Date.now();
+  const futureDate = now + 20 * DAY_MS;
+  const expiredDate = now - 10 * DAY_MS;
+
+  const json = serializeBackup([], [], now, undefined, [
+    {
+      eventId: 'earn_BRK-B_future',
+      symbol: '$BRK.B',
+      title: 'BRK-B Earnings Report',
+      dateMs: futureDate,
+      notificationId: 'old-device-notif-123',
+      createdAt: now - DAY_MS,
+    },
+    {
+      eventId: 'earn_BRK-B_future', // duplicate eventId -> skipped
+      symbol: 'BRK-B',
+      title: 'Duplicate',
+      dateMs: futureDate,
+      notificationId: 'dup',
+      createdAt: now,
+    },
+    {
+      eventId: 'earn_OLD_expired',
+      symbol: 'OLD',
+      title: 'Past Earnings',
+      dateMs: expiredDate,
+      notificationId: 'expired-notif',
+      createdAt: expiredDate,
+    },
+  ]);
+
+  const parsed = parseBackupPayload(json);
+  assert.ok(parsed.eventAlerts);
+  assert.equal(parsed.eventAlerts.length, 1);
+  assert.equal(parsed.eventAlerts[0].symbol, 'BRK-B');
+  assert.equal(parsed.eventAlerts[0].notificationId, null);
+  assert.equal(parsed.eventAlerts[0].eventId, 'earn_BRK-B_future');
+});

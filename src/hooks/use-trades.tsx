@@ -1,5 +1,6 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
 
+import { importEventAlerts } from '@/db/eventAlertsRepo';
 import { loadCachedQuotes, saveCachedQuotes } from '@/db/marketCacheRepo';
 import {
   closeTrade,
@@ -64,7 +65,7 @@ interface TradesContextValue {
   undoLastDelete: () => Promise<void>;
   clearLastDelete: () => void;
   importBackup: (
-    backup: Pick<HoldMyStockBackup, 'trades' | 'notes' | 'settings'>,
+    backup: Pick<HoldMyStockBackup, 'trades' | 'notes' | 'settings' | 'eventAlerts'>,
     mode: 'merge' | 'replace'
   ) => Promise<{ addedTrades: number; updatedTrades: number; addedNotes: number }>;
   seedSamplePortfolio: () => Promise<void>;
@@ -309,12 +310,15 @@ export function TradesProvider({ children }: { children: React.ReactNode }) {
 
   const importBackup = useCallback(
     async (
-      backup: Pick<HoldMyStockBackup, 'trades' | 'notes' | 'settings'>,
+      backup: Pick<HoldMyStockBackup, 'trades' | 'notes' | 'settings' | 'eventAlerts'>,
       mode: 'merge' | 'replace'
     ) => {
       const result = await importBackupRecords(backup, mode);
       if (backup.settings) {
         await replaceSettings(backup.settings);
+      }
+      if (backup.eventAlerts) {
+        await importEventAlerts(backup.eventAlerts, mode);
       }
       const all = await listTrades();
       setTrades(all);

@@ -71,8 +71,8 @@ interface UserSettings {
 - **Auto Safe Copy:** Every write in `tradesRepo.ts` triggers `syncShadowCopy()`, writing `holdmystock-safe-copy.json` into `Paths.document` using Expo SDK 58's `File` API (`new File(Paths.document, filename).write(...)`).
 - **Auto-Recovery:** `TradesProvider` calls `ensureRecoveredFromSafeCopy()` on startup; if SQLite is empty but the safe copy has trades, it automatically merges them back.
 - **Portable Backup JSON (`BACKUP_FORMAT_VERSION = 2`):**
-  - Shape: `{ app: 'HoldMyStock', formatVersion, schemaVersion, exportedAt, trades, notes, settings? }`.
-  - Always backwards-compatible with `formatVersion: 1` backups that omit `settings`.
-  - `reminderId` is cleared to `null` on parse so restored devices schedule clean local notifications.
+  - Shape: `{ app: 'HoldMyStock', formatVersion, schemaVersion, exportedAt, trades, notes, settings?, eventAlerts? }`.
+  - Always backwards-compatible with `formatVersion: 1` backups that omit `settings` and `eventAlerts`.
+  - `reminderId` and `eventAlerts[].notificationId` are cleared to `null` on parse (and expired event alerts pruned) so restored devices schedule clean local notifications.
   - **Safe Merge (`mergeBackups`):** Deduplicates trades by `id` (incoming wins only when `incoming.updatedAt > existing.updatedAt`) and deduplicates notes by `id` for existing trades.
 - **CSV Export (`tradesToCsv`):** RFC-4180 escaped 18-column export including ISO timestamps, prices, tags, exit rules, realized return %, and sell reflection.

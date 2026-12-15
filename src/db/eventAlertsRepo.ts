@@ -1,13 +1,7 @@
+import type { SavedEventAlert } from '@/types/trade';
 import { getDb, isWebFallback } from './client';
 
-export interface SavedEventAlert {
-  eventId: string;
-  symbol: string;
-  title: string;
-  dateMs: number;
-  notificationId: string | null;
-  createdAt: number;
-}
+export type { SavedEventAlert };
 
 const META_KEY = 'event_reminders_v1';
 const WEB_KEY = 'holdmystock_event_reminders_v1';
@@ -90,4 +84,20 @@ export async function removeEventAlert(
   delete next[eventId];
   await saveEventAlertsMap(next);
   return { removed, alerts: next };
+}
+
+export async function importEventAlerts(
+  incoming: SavedEventAlert[],
+  mode: 'merge' | 'replace'
+): Promise<Record<string, SavedEventAlert>> {
+  const base: Record<string, SavedEventAlert> =
+    mode === 'replace' ? {} : await loadEventAlerts();
+  const next: Record<string, SavedEventAlert> = { ...base };
+  for (const item of incoming) {
+    if (!next[item.eventId]) {
+      next[item.eventId] = { ...item, notificationId: null };
+    }
+  }
+  await saveEventAlertsMap(next);
+  return pruneExpired(next);
 }

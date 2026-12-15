@@ -1,5 +1,11 @@
 import { normalizeUserSettings, type UserSettings } from '../types/settings';
-import type { PriceSource, Trade, TradeNote, TradeStatus } from '../types/trade';
+import type {
+  PriceSource,
+  SavedEventAlert,
+  Trade,
+  TradeNote,
+  TradeStatus,
+} from '../types/trade';
 import { calculatePnl, normalizeUsTicker } from './pricing';
 
 export const BACKUP_FORMAT_VERSION = 2;
@@ -13,6 +19,7 @@ export interface HoldMyStockBackup {
   trades: Trade[];
   notes: TradeNote[];
   settings?: UserSettings;
+  eventAlerts?: SavedEventAlert[];
 }
 
 const VALID_PRICE_SOURCES = new Set<PriceSource>([
@@ -28,7 +35,8 @@ export function serializeBackup(
   trades: Trade[],
   notes: TradeNote[],
   exportedAt: number = Date.now(),
-  settings?: UserSettings
+  settings?: UserSettings,
+  eventAlerts?: SavedEventAlert[]
 ): string {
   const payload: HoldMyStockBackup = {
     app: 'HoldMyStock',
@@ -38,6 +46,7 @@ export function serializeBackup(
     trades,
     notes,
     ...(settings ? { settings } : {}),
+    ...(eventAlerts && eventAlerts.length > 0 ? { eventAlerts } : {}),
   };
   return JSON.stringify(payload, null, 2);
 }
@@ -146,6 +155,34 @@ function normalizeNote(raw: unknown, validTradeIds: Set<string>): TradeNote | nu
   };
 }
 
+function normalizeEventAlert(
+  raw: unknown,
+  nowMs: number = Date.now()
+): SavedEventAlert | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const r = raw as Record<string, unknown>;
+  const eventId =
+    typeof r.eventId === 'string' && r.eventId.trim() ? r.eventId.trim() : null;
+  const symbol =
+    typeof r.symbol === 'string' && r.symbol.trim()
+      ? normalizeUsTicker(r.symbol)
+      : null;
+  const title = typeof r.title === 'string' && r.title.trim() ? r.title.trim() : null;
+  const dateMs = asFiniteNumber(r.dateMs);
+  if (!eventId || !symbol || !title || dateMs === null) return null;
+  // Drop alerts expired more than 2 days ago
+  if (dateMs < nowMs - 2 * 24 * 60 * 60 * 1000) return null;
+
+  return {
+    eventId,
+    symbol,
+    title,
+    dateMs,
+    notificationId: null, // Re-scheduled cleanly on the restored device
+    createdAt: asFiniteNumber(r.createdAt) ?? nowMs,
+  };
+}
+
 export function parseBackupPayload(rawJson: string): HoldMyStockBackup {
   let parsed: unknown;
   try {
@@ -185,16 +222,30 @@ export function parseBackupPayload(rawJson: string): HoldMyStockBackup {
     }
   }
 
+  const eventAlerts: SavedEventAlert[] = [];
+  const seenEventIds = new Set<string>();
+  const nowMs = Date.now();
+  if (Array.isArray(obj.eventAlerts)) {
+    for (const item of obj.eventAlerts) {
+      const a = normalizeEventAlert(item, nowMs);
+      if (a && !seenEventIds.has(a.eventId)) {
+        seenEventIds.add(a.eventId);
+        eventAlerts.push(a);
+      }
+    }
+  }
+
   return {
     app: 'HoldMyStock',
     formatVersion: asFiniteNumber(obj.formatVersion) ?? BACKUP_FORMAT_VERSION,
     schemaVersion: asFiniteNumber(obj.schemaVersion) ?? CURRENT_SCHEMA_VERSION,
-    exportedAt: asFiniteNumber(obj.exportedAt) ?? Date.now(),
+    exportedAt: asFiniteNumber(obj.exportedAt) ?? nowMs,
     trades,
     notes,
     ...(obj.settings && typeof obj.settings === 'object'
       ? { settings: normalizeUserSettings(obj.settings) }
       : {}),
+    ...(eventAlerts.length > 0 ? { eventAlerts } : {}),
   };
 }
 

@@ -8,6 +8,7 @@ import {
   ScrollView,
   StyleSheet,
   Text,
+  TextInput,
   View,
 } from 'react-native';
 import { useRouter } from 'expo-router';
@@ -33,6 +34,13 @@ import {
 import { cancelReminder, scheduleEventReminder } from '@/services/notifications';
 import type { StockEvent, StockNewsItem } from '@/types/trade';
 import { buildCachedRadarSnapshot, formatFreshnessBadge } from '@/utils/marketCache';
+
+type RadarEventFilter =
+  | 'all'
+  | 'before_sell'
+  | 'earnings'
+  | 'dividends'
+  | 'sell_dates';
 
 export default function RadarScreen() {
   const c = usePalette();
@@ -61,6 +69,8 @@ export default function RadarScreen() {
   );
   const [news, setNews] = useState<StockNewsItem[]>([]);
   const [selectedSymbol, setSelectedSymbol] = useState<string>('ALL');
+  const [eventFilter, setEventFilter] = useState<RadarEventFilter>('all');
+  const [searchText, setSearchText] = useState('');
   const [loading, setLoading] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [intelUpdatedAt, setIntelUpdatedAt] = useState<number | null>(null);
@@ -142,7 +152,7 @@ export default function RadarScreen() {
     }
   }, [symbols, selectedSymbol]);
 
-  const filteredEvents = useMemo(
+  const symbolEvents = useMemo(
     () =>
       selectedSymbol === 'ALL'
         ? events
@@ -150,12 +160,48 @@ export default function RadarScreen() {
     [events, selectedSymbol]
   );
 
+  const beforeSellCount = useMemo(
+    () => symbolEvents.filter((e) => e.beforeEstimatedSell).length,
+    [symbolEvents]
+  );
+
+  const qLower = searchText.trim().toLowerCase();
+
+  const filteredEvents = useMemo(
+    () =>
+      symbolEvents.filter((e) => {
+        if (eventFilter === 'before_sell' && !e.beforeEstimatedSell) return false;
+        if (eventFilter === 'earnings' && e.kind !== 'earnings') return false;
+        if (
+          eventFilter === 'dividends' &&
+          e.kind !== 'ex_dividend' &&
+          e.kind !== 'dividend_pay'
+        ) {
+          return false;
+        }
+        if (eventFilter === 'sell_dates' && e.kind !== 'estimated_sell') {
+          return false;
+        }
+        if (qLower) {
+          const hay = `${e.symbol} ${e.title} ${e.subtitle ?? ''} ${e.dateDisplay}`.toLowerCase();
+          if (!hay.includes(qLower)) return false;
+        }
+        return true;
+      }),
+    [symbolEvents, eventFilter, qLower]
+  );
+
   const filteredNews = useMemo(
     () =>
-      selectedSymbol === 'ALL'
-        ? news
-        : news.filter((n) => n.symbol === selectedSymbol),
-    [news, selectedSymbol]
+      news.filter((n) => {
+        if (selectedSymbol !== 'ALL' && n.symbol !== selectedSymbol) return false;
+        if (qLower) {
+          const hay = `${n.symbol} ${n.title} ${n.summary} ${n.publisher}`.toLowerCase();
+          if (!hay.includes(qLower)) return false;
+        }
+        return true;
+      }),
+    [news, selectedSymbol, qLower]
   );
 
   const handleToggleEventReminder = async (ev: StockEvent) => {
@@ -201,20 +247,7 @@ export default function RadarScreen() {
   };
 
   if (trackedTrades.length === 0) {
-    const freshness = formatFreshnessBadge({
-    updatedAt: intelUpdatedAt,
-    fromCache: intelFromCache,
-    refreshing: loading || refreshing,
-    offlineError: intelOffline,
-  });
-  const freshnessDotColor =
-    freshness.tone === 'live'
-      ? c.profit
-      : freshness.tone === 'syncing'
-        ? c.accent
-        : c.warning;
-
-  return (
+    return (
       <View style={[styles.emptyWrap, { backgroundColor: c.bg }]}>
         <View
           style={[
@@ -300,20 +333,7 @@ export default function RadarScreen() {
 
         {symbols.map((sym) => {
           const active = selectedSymbol === sym;
-          const freshness = formatFreshnessBadge({
-    updatedAt: intelUpdatedAt,
-    fromCache: intelFromCache,
-    refreshing: loading || refreshing,
-    offlineError: intelOffline,
-  });
-  const freshnessDotColor =
-    freshness.tone === 'live'
-      ? c.profit
-      : freshness.tone === 'syncing'
-        ? c.accent
-        : c.warning;
-
-  return (
+          return (
             <Pressable
               key={sym}
               onPress={() => setSelectedSymbol(sym)}
@@ -380,6 +400,84 @@ export default function RadarScreen() {
           <Text style={[styles.refreshBtnText, { color: c.text }]}>Refresh</Text>
         </Pressable>
       </View>
+
+      {/* Keyword search across events & news */}
+      <View
+        style={[
+          styles.searchBox,
+          { backgroundColor: c.surface, borderColor: c.border },
+        ]}>
+        <Ionicons name="search" size={15} color={c.textMuted} />
+        <TextInput
+          value={searchText}
+          onChangeText={setSearchText}
+          placeholder="Search earnings, dividends, or news..."
+          placeholderTextColor={c.textMuted}
+          style={[styles.searchInput, { color: c.text }]}
+        />
+        {searchText.length > 0 && (
+          <Pressable
+            onPress={() => setSearchText('')}
+            accessibilityLabel="Clear Radar search">
+            <Ionicons name="close-circle" size={16} color={c.textMuted} />
+          </Pressable>
+        )}
+      </View>
+
+      {/* Event Type Filter Chips */}
+      <ScrollView
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        contentContainerStyle={styles.filterRow}>
+        {(
+          [
+            ['all', 'All Events'],
+            [
+              'before_sell',
+              beforeSellCount > 0 ? `Before Sell (${beforeSellCount})` : 'Before Sell',
+            ],
+            ['earnings', 'Earnings'],
+            ['dividends', 'Dividends'],
+            ['sell_dates', 'Sell Dates'],
+          ] as [RadarEventFilter, string][]
+        ).map(([mode, label]) => {
+          const active = eventFilter === mode;
+          return (
+            <Pressable
+              key={mode}
+              onPress={() => setEventFilter(mode)}
+              style={[
+                styles.filterChip,
+                {
+                  backgroundColor: active
+                    ? mode === 'before_sell'
+                      ? c.warningBg
+                      : c.accent
+                    : c.surface,
+                  borderColor: active
+                    ? mode === 'before_sell'
+                      ? c.warning
+                      : c.accent
+                    : c.border,
+                },
+              ]}>
+              <Text
+                style={[
+                  styles.filterChipText,
+                  {
+                    color: active
+                      ? mode === 'before_sell'
+                        ? c.warning
+                        : c.accentText
+                      : c.textSecondary,
+                  },
+                ]}>
+                {label}
+              </Text>
+            </Pressable>
+          );
+        })}
+      </ScrollView>
 
       {/* Upcoming Events */}
       <View style={styles.sectionHeader}>
@@ -502,6 +600,35 @@ const styles = StyleSheet.create({
   },
   refreshBtnText: {
     fontSize: 11,
+    fontWeight: '700',
+  },
+  searchBox: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 7,
+    paddingHorizontal: 11,
+    height: 38,
+    borderRadius: 10,
+    borderWidth: 1,
+    marginBottom: 10,
+  },
+  searchInput: {
+    flex: 1,
+    minWidth: 0,
+    fontSize: 13,
+  },
+  filterRow: {
+    gap: 7,
+    paddingBottom: 12,
+  },
+  filterChip: {
+    paddingHorizontal: 11,
+    paddingVertical: 5,
+    borderRadius: 999,
+    borderWidth: 1,
+  },
+  filterChipText: {
+    fontSize: 12,
     fontWeight: '700',
   },
   sectionHeader: {

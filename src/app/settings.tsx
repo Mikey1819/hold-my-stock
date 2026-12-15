@@ -19,6 +19,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { AppSwitch } from '@/components/AppSwitch';
 import { ACCENT_SWATCHES } from '@/constants/theme';
 import { DB_NAME, getSchemaVersion } from '@/db/client';
+import { loadEventAlerts } from '@/db/eventAlertsRepo';
 import { listAllNotes } from '@/db/tradesRepo';
 import { usePalette } from '@/hooks/use-palette';
 import { useSettings } from '@/hooks/use-settings';
@@ -156,10 +157,18 @@ export default function SettingsScreen() {
   const handleExportJson = async () => {
     setBusyAction('json');
     try {
-      const notes = await listAllNotes();
-      const res = await exportJsonBackup(trades, notes, settings);
+      const [notes, alertsMap] = await Promise.all([
+        listAllNotes(),
+        loadEventAlerts(),
+      ]);
+      const res = await exportJsonBackup(
+        trades,
+        notes,
+        settings,
+        Object.values(alertsMap)
+      );
       if (res.method === 'clipboard') {
-        notify('Backup Copied', 'Backup JSON (with settings) copied to clipboard.');
+        notify('Backup Copied', 'Backup JSON (with settings & alerts) copied to clipboard.');
       } else if (res.method === 'download') {
         notify('Backup Downloaded', `Saved ${res.filename}.`);
       }
@@ -173,12 +182,16 @@ export default function SettingsScreen() {
   const handleCopyJson = async () => {
     setBusyAction('copy');
     try {
-      const notes = await listAllNotes();
-      const json = serializeBackup(trades, notes, Date.now(), settings);
+      const [notes, alertsMap] = await Promise.all([
+        listAllNotes(),
+        loadEventAlerts(),
+      ]);
+      const alerts = Object.values(alertsMap);
+      const json = serializeBackup(trades, notes, Date.now(), settings, alerts);
       await Clipboard.setStringAsync(json);
       notify(
         'Copied to Clipboard',
-        `Copied ${trades.length} trade(s), ${notes.length} note(s), and your settings as JSON.`
+        `Copied ${trades.length} trade(s), ${notes.length} note(s), ${alerts.length} event alert(s), and your settings as JSON.`
       );
     } finally {
       setBusyAction(null);

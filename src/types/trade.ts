@@ -130,6 +130,15 @@ export interface StockEvent {
   beforeEstimatedSell?: boolean;
 }
 
+export interface SavedEventAlert {
+  eventId: string;
+  symbol: string;
+  title: string;
+  dateMs: number;
+  notificationId: string | null;
+  createdAt: number;
+}
+
 export interface StockNewsItem {
   id: string;
   symbol: string;

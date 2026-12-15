@@ -67,6 +67,14 @@ import {
   parseNumericInput,
 } from '@/utils/pricing';
 
+const QUICK_CHECKIN_PROMPTS = [
+  { label: 'Thesis intact ✓', text: 'Thesis still intact — holding through next catalyst.' },
+  { label: 'Earnings beat', text: 'Earnings beat expectations; conviction strengthened.' },
+  { label: 'Earnings miss', text: 'Earnings missed — reviewing exit condition carefully.' },
+  { label: 'Trim watch', text: 'Approaching target price zone; watching for partial trim.' },
+  { label: 'Thesis weakened', text: 'Thesis weakening — evaluating whether to exit early.' },
+] as const;
+
 export default function TradeDetailScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const c = usePalette();
@@ -1073,6 +1081,26 @@ export default function TradeDetailScreen() {
           <Text style={[styles.sectionLabel, { color: c.accent }]}>
             CHECK-IN NOTES ({notes.length})
           </Text>
+
+          {/* 1-tap Thesis Check-In Prompts */}
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={styles.quickPromptRow}>
+            {QUICK_CHECKIN_PROMPTS.map((p) => (
+              <Pressable
+                key={p.label}
+                onPress={() => setNewNote(p.text)}
+                style={[
+                  styles.quickPromptChip,
+                  { backgroundColor: c.surfaceAlt, borderColor: c.border },
+                ]}>
+                <Text style={[styles.quickPromptText, { color: c.textSecondary }]}>
+                  {p.label}
+                </Text>
+              </Pressable>
+            ))}
+          </ScrollView>
 
           <View style={styles.noteInputRow}>
             <TextInput
@@ -2128,6 +2156,20 @@ const styles = StyleSheet.create({
   },
   intelFreshText: {
     fontSize: 10,
+    fontWeight: '700',
+  },
+  quickPromptRow: {
+    gap: 6,
+    paddingBottom: 2,
+  },
+  quickPromptChip: {
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 999,
+    borderWidth: 1,
+  },
+  quickPromptText: {
+    fontSize: 11,
     fontWeight: '700',
   },
 });
