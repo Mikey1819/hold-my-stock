@@ -12,6 +12,7 @@ import { formatCurrency, formatDateShort, formatTimeShort } from '../utils/forma
 import {
   type ChartIntervalChoice,
   findNearestCandle,
+  normalizeUsTicker,
   roundPrice,
   selectChartInterval,
 } from '../utils/pricing';
@@ -59,11 +60,14 @@ interface YahooSearchResponse {
 }
 
 export async function searchUsStocks(query: string): Promise<StockSearchResult[]> {
-  const trimmed = query.trim();
+  const trimmed = query.trim().replace(/^\$+/, '');
   if (!trimmed) return [];
+  const searchTerm = /^[A-Za-z]{1,5}[./][A-Za-z]$/.test(trimmed)
+    ? normalizeUsTicker(trimmed)
+    : trimmed;
 
   const url = `https://query1.finance.yahoo.com/v1/finance/search?q=${encodeURIComponent(
-    trimmed
+    searchTerm
   )}&quotesCount=12&newsCount=0`;
   const data = await fetchJson<YahooSearchResponse>(url);
 
@@ -130,7 +134,7 @@ export async function fetchQuote(
   symbol: string,
   forceRefresh = false
 ): Promise<QuoteSnapshot> {
-  const sym = symbol.trim().toUpperCase();
+  const sym = normalizeUsTicker(symbol);
   const cached = quoteCache.get(sym);
   if (!forceRefresh && cached && Date.now() - cached.fetchedAt < QUOTE_CACHE_TTL_MS) {
     return cached.data;
@@ -177,7 +181,9 @@ export async function fetchQuotes(
   symbols: string[],
   forceRefresh = false
 ): Promise<Record<string, QuoteSnapshot>> {
-  const unique = Array.from(new Set(symbols.map((s) => s.trim().toUpperCase()).filter(Boolean)));
+  const unique = Array.from(
+    new Set(symbols.map((s) => normalizeUsTicker(s)).filter(Boolean))
+  );
   const settled = await Promise.allSettled(
     unique.map((sym) => fetchQuote(sym, forceRefresh))
   );
@@ -222,7 +228,7 @@ export async function fetchPriceAtTimestamp(
   buyAtMs: number,
   nowMs: number = Date.now()
 ): Promise<HistoricalPriceLookup> {
-  const sym = symbol.trim().toUpperCase();
+  const sym = normalizeUsTicker(symbol);
   const choice = selectChartInterval(buyAtMs, nowMs);
 
   if (choice === 'live') {
@@ -325,7 +331,7 @@ export async function fetchPriceHistory(
   range: ChartRange,
   forceRefresh = false
 ): Promise<PricePoint[]> {
-  const sym = symbol.trim().toUpperCase();
+  const sym = normalizeUsTicker(symbol);
   const cacheKey = `${sym}:${range}`;
   const cached = historyCache.get(cacheKey);
   if (

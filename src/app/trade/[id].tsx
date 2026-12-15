@@ -64,6 +64,7 @@ import {
   calculatePnl,
   getDaysHeld,
   getSellCountdown,
+  parseNumericInput,
 } from '@/utils/pricing';
 
 export default function TradeDetailScreen() {
@@ -280,7 +281,7 @@ export default function TradeDetailScreen() {
   };
 
   const handleConfirmClose = async () => {
-    const price = parseFloat(sellPriceText.replace(/,/g, '.'));
+    const price = parseNumericInput(sellPriceText);
     if (!Number.isFinite(price) || price <= 0) {
       notify('Enter sell price', 'Please enter a valid sell price in USD.');
       return;
@@ -332,13 +333,13 @@ export default function TradeDetailScreen() {
   };
 
   const handleConfirmEdit = async () => {
-    const parsedBuyPrice = parseFloat(draftBuyPrice.replace(/,/g, '.'));
+    const parsedBuyPrice = parseNumericInput(draftBuyPrice);
     if (!Number.isFinite(parsedBuyPrice) || parsedBuyPrice <= 0) {
       notify('Invalid buy price', 'Buy price must be a positive number.');
       return;
     }
     const parsedShares = draftShares.trim()
-      ? parseFloat(draftShares.replace(/,/g, '.'))
+      ? parseNumericInput(draftShares)
       : null;
     if (
       parsedShares !== null &&
@@ -352,7 +353,7 @@ export default function TradeDetailScreen() {
       return;
     }
     const parsedTarget = draftTargetPrice.trim()
-      ? parseFloat(draftTargetPrice.replace(/,/g, '.'))
+      ? parseNumericInput(draftTargetPrice)
       : null;
     if (
       parsedTarget !== null &&
@@ -406,9 +407,9 @@ export default function TradeDetailScreen() {
   const parsedBaseShares =
     trade.shares !== null
       ? trade.shares
-      : parseFloat(existingSharesDraft.replace(/,/g, '.'));
-  const parsedTrancheShares = parseFloat(trancheSharesText.replace(/,/g, '.'));
-  const parsedTranchePrice = parseFloat(tranchePriceText.replace(/,/g, '.'));
+      : parseNumericInput(existingSharesDraft);
+  const parsedTrancheShares = parseNumericInput(trancheSharesText);
+  const parsedTranchePrice = parseNumericInput(tranchePriceText);
   const averagedPreview = calculateAveragedPosition(
     parsedBaseShares,
     trade.buyPrice,
@@ -476,13 +477,13 @@ export default function TradeDetailScreen() {
   };
 
   const handleConfirmConvert = async () => {
-    const fill = parseFloat(convPriceText.replace(/,/g, '.'));
+    const fill = parseNumericInput(convPriceText);
     if (!Number.isFinite(fill) || fill <= 0) {
       notify('Enter buy price', 'Please enter a valid fill price in USD.');
       return;
     }
     const sh = convSharesText.trim()
-      ? parseFloat(convSharesText.replace(/,/g, '.'))
+      ? parseNumericInput(convSharesText)
       : null;
     if (sh !== null && (!Number.isFinite(sh) || sh <= 0)) {
       notify('Invalid shares', 'Shares must be positive (or leave blank).');

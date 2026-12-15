@@ -17,23 +17,28 @@ async function main() {
   const search = await searchUsStocks('nvidia');
   console.log('   Results:', search.slice(0, 3).map((s) => `${s.symbol} (${s.exchange})`));
 
-  console.log('2) Testing live quote (AAPL)...');
-  const quote = await fetchQuote('AAPL', true);
-  console.log('   Quote:', quote.symbol, `$${quote.price}`, quote.changePercent?.toFixed(2) + '%');
+  console.log('2) Testing live quotes (AAPL, BRK.B -> BRK-B, SPY ETF)...');
+  for (const sym of ['AAPL', 'BRK.B', 'SPY']) {
+    const quote = await fetchQuote(sym, true);
+    console.log(
+      `   Quote ${sym} -> ${quote.symbol}: $${quote.price} (${quote.changePercent?.toFixed(2)}%)`
+    );
+  }
 
-  console.log('3) Testing historical price-by-timestamp linking (AAPL)...');
-  for (const [label, ts] of [
-    ['Live (now)', now],
-    ['3 days ago (1m intraday / weekend fallback)', now - 3 * DAY],
-    ['25 days ago (15m intraday)', now - 25 * DAY],
-    ['180 days ago (60m / daily)', now - 180 * DAY],
+  console.log('3) Testing historical price-by-timestamp linking (AAPL & BRK-B)...');
+  for (const [label, sym, ts] of [
+    ['AAPL Live (now)', 'AAPL', now],
+    ['AAPL 3 days ago (1m / weekend fallback)', 'AAPL', now - 3 * DAY],
+    ['BRK.B 25 days ago (15m intraday)', 'BRK.B', now - 25 * DAY],
+    ['AAPL 180 days ago (60m)', 'AAPL', now - 180 * DAY],
+    ['AAPL 3 years ago (1d daily)', 'AAPL', now - 1095 * DAY],
   ] as const) {
-    const res = await fetchPriceAtTimestamp('AAPL', ts, now);
+    const res = await fetchPriceAtTimestamp(sym, ts, now);
     console.log(`   [${label}] -> $${res.price} (${res.source}, ${res.intervalUsed}): ${res.note}`);
   }
 
-  console.log('4) Testing upcoming events (AAPL, JPM, NVDA)...');
-  for (const sym of ['AAPL', 'JPM', 'NVDA']) {
+  console.log('4) Testing upcoming events (AAPL, JPM, NVDA, TSM, QQQ ETF)...');
+  for (const sym of ['AAPL', 'JPM', 'NVDA', 'TSM', 'QQQ']) {
     const evs = await fetchStockUpcomingEvents(sym, true);
     console.log(
       `   ${sym} events (${evs.length}):`,

@@ -47,7 +47,10 @@ import {
   computeReminderFireDate,
   findNearestCandle,
   getSellCountdown,
+  normalizeUsTicker,
+  parseNumericInput,
   selectChartInterval,
+  toNasdaqTicker,
 } from '../src/utils/pricing.ts';
 import { parseYahooRss } from '../src/utils/rss.ts';
 
@@ -798,4 +801,104 @@ test('all themes (light, dark, oled) and all 6 accent palettes meet WCAG AA 4.5:
       );
     }
   }
+});
+
+test('ticker normalization, numeric parser, and US trading-day after-hours range bucketing handle edge cases', () => {
+  // Class-share & cashtag ticker normalization
+  assert.equal(normalizeUsTicker(' $aapl '), 'AAPL');
+  assert.equal(normalizeUsTicker('BRK.B'), 'BRK-B');
+  assert.equal(normalizeUsTicker('brk/b'), 'BRK-B');
+  assert.equal(normalizeUsTicker('BF.A'), 'BF-A');
+  assert.equal(normalizeUsTicker('SPY'), 'SPY');
+  assert.equal(toNasdaqTicker('BRK-B'), 'BRK.B');
+  assert.equal(toNasdaqTicker('BRK.B'), 'BRK.B');
+  assert.equal(toNasdaqTicker('AAPL'), 'AAPL');
+
+  // Numeric parser: thousands commas, currency prefix, decimal comma, invalid
+  assert.equal(parseNumericInput('$1,250.50'), 1250.5);
+  assert.equal(parseNumericInput('1,250'), 1250);
+  assert.equal(parseNumericInput('12,345,678.90'), 12345678.9);
+  assert.equal(parseNumericInput('310,50'), 310.5);
+  assert.equal(parseNumericInput(' 0.25 '), 0.25);
+  assert.ok(Number.isNaN(parseNumericInput('')));
+  assert.ok(Number.isNaN(parseNumericInput('abc')));
+
+  // Late US after-hours (7:30 PM EST = 00:30 UTC next day) must stay grouped with same-day regular session High/Low
+  const regOpen = Date.UTC(2026, 11, 14, 14, 30, 0); // 9:30 AM EST Dec 14
+  const regMid = Date.UTC(2026, 11, 14, 18, 0, 0);   // 1:00 PM EST Dec 14
+  const afterHrs = Date.UTC(2026, 11, 15, 0, 30, 0); // 7:30 PM EST Dec 14 (00:30 UTC Dec 15!)
+  const matched = findNearestCandle(
+    {
+      timestampsSec: [regOpen / 1000, regMid / 1000, afterHrs / 1000],
+      opens: [100, 106, 104],
+      highs: [102, 112, 105],
+      lows: [98, 105, 103.5],
+      closes: [101, 110, 104.25],
+    },
+    afterHrs,
+    '15m'
+  );
+  assert.ok(matched);
+  assert.equal(matched.price, 104.25);
+  assert.equal(matched.dayLow, 98);
+  assert.equal(matched.dayHigh, 112);
+});
+
+test('backup parse & CSV export stress-test malformed fields, class shares, quotes & newlines', () => {
+  const now = Date.UTC(2026, 11, 16, 12, 0, 0);
+  const messyJson = JSON.stringify({
+    app: 'HoldMyStock',
+    formatVersion: 1, // legacy backup without settings
+    trades: [
+      {
+        id: 't_brk',
+        symbol: '$BRK.B',
+        companyName: 'Berkshire Hathaway, Inc.',
+        buyAt: now - 30 * DAY_MS,
+        buyPrice: 554.25,
+        shares: -5, // invalid negative shares -> clamped to null
+        targetSellPrice: 0, // invalid zero target -> clamped to null
+        buyReason: 'Line 1: "Value" moat, cash pile\nLine 2: Hold 2+ years',
+        thesisTags: ['Long-Term Compounder', 'Value'],
+        estimatedSellAt: now + 365 * DAY_MS,
+        status: 'open',
+        createdAt: now - 30 * DAY_MS,
+        updatedAt: now - 30 * DAY_MS,
+      },
+      {
+        // Duplicate ID -> should be ignored
+        id: 't_brk',
+        symbol: 'DUP',
+        buyAt: now,
+        buyPrice: 1,
+        estimatedSellAt: now + DAY_MS,
+      },
+      {
+        // Zero buyPrice -> invalid trade skipped cleanly
+        id: 't_bad',
+        symbol: 'BAD',
+        buyAt: now,
+        buyPrice: 0,
+        estimatedSellAt: now + DAY_MS,
+      },
+    ],
+    notes: [
+      { id: 'n_valid', tradeId: 't_brk', content: 'Valid note', createdAt: now },
+      { id: 'n_orphan', tradeId: 't_bad', content: 'Orphan note', createdAt: now },
+    ],
+  });
+
+  const parsed = parseBackupPayload(messyJson);
+  assert.equal(parsed.trades.length, 1);
+  assert.equal(parsed.trades[0].symbol, 'BRK-B');
+  assert.equal(parsed.trades[0].shares, null);
+  assert.equal(parsed.trades[0].targetSellPrice, null);
+  assert.equal(parsed.notes.length, 1);
+  assert.equal(parsed.notes[0].id, 'n_valid');
+  assert.equal(parsed.settings, undefined);
+
+  // Verify RFC-4180 CSV escaping for commas, double quotes, and newlines
+  const csv = tradesToCsv(parsed.trades);
+  assert.ok(csv.includes('"Berkshire Hathaway, Inc."'));
+  assert.ok(csv.includes('"Line 1: ""Value"" moat, cash pile\nLine 2: Hold 2+ years"'));
 });

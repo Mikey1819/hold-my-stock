@@ -4,6 +4,47 @@ const MINUTE_MS = 60 * 1000;
 const HOUR_MS = 60 * MINUTE_MS;
 const DAY_MS = 24 * HOUR_MS;
 
+export function normalizeUsTicker(raw: string): string {
+  const cleaned = raw.trim().replace(/^\$+/, '').toUpperCase();
+  // Convert broker class-share notation (BRK.B, BRK/B, BF.A) to Yahoo canonical BRK-B / BF-A
+  return cleaned.replace(/^([A-Z]{1,5})[./]([A-Z])$/, '$1-$2');
+}
+
+export function toNasdaqTicker(symbol: string): string {
+  const canonical = normalizeUsTicker(symbol);
+  return canonical.replace(/^([A-Z]{1,5})-([A-Z])$/, '$1.$2');
+}
+
+/**
+ * Parses currency/share input robustly across US thousands commas ("$1,250.50", "1,250")
+ * and European decimal commas ("310,50") without turning "1,250.50" into 1.25.
+ */
+export function parseNumericInput(raw: string): number {
+  const cleaned = raw.trim().replace(/^\$/, '').replace(/\s+/g, '');
+  if (!cleaned) return Number.NaN;
+
+  let normalized = cleaned;
+  if (cleaned.includes(',') && cleaned.includes('.')) {
+    // Both separators present: treat commas as thousands separators ("1,250.50")
+    normalized = cleaned.replace(/,/g, '');
+  } else if (cleaned.includes(',')) {
+    // Only comma(s): treat as thousands separator if matching 1,234 or 1,234,567; else decimal comma
+    if (/^-?\d{1,3}(?:,\d{3})+$/.test(cleaned)) {
+      normalized = cleaned.replace(/,/g, '');
+    } else if (/^-?\d+,\d+$/.test(cleaned)) {
+      normalized = cleaned.replace(',', '.');
+    } else {
+      return Number.NaN;
+    }
+  }
+
+  if (!/^-?(?:\d+\.?\d*|\.\d+)$/.test(normalized)) {
+    return Number.NaN;
+  }
+  const n = Number(normalized);
+  return Number.isFinite(n) ? n : Number.NaN;
+}
+
 export function selectChartInterval(buyAtMs: number, nowMs: number = Date.now()): ChartIntervalChoice {
   const diff = nowMs - buyAtMs;
   if (diff <= 5 * MINUTE_MS) {
@@ -101,16 +142,16 @@ export function findNearestCandle(
   const chosenDiff = Math.abs(chosen.tsMs - targetMs);
   const isExactMarketHours = chosenDiff <= exactToleranceMs;
 
-  // Compute day low/high across candles sharing the same UTC day as the chosen candle
-  // (for daily candles, chosen.low/chosen.high is directly that day's range).
+  // Compute day low/high across candles sharing the same US Eastern trading day
+  // (shifting UTC by -5h keeps 4:00 AM–8:00 PM ET pre/regular/after-hours in one trading date).
   let dayLow: number | null = chosen.low;
   let dayHigh: number | null = chosen.high;
   if (interval !== '1d') {
-    const chosenDayKey = Math.floor(chosen.tsMs / DAY_MS);
+    const chosenDayKey = Math.floor((chosen.tsMs - 5 * HOUR_MS) / DAY_MS);
     let minL = Infinity;
     let maxH = -Infinity;
     for (const point of valid) {
-      if (Math.floor(point.tsMs / DAY_MS) === chosenDayKey) {
+      if (Math.floor((point.tsMs - 5 * HOUR_MS) / DAY_MS) === chosenDayKey) {
         const l = point.low ?? point.price;
         const h = point.high ?? point.price;
         if (l < minL) minL = l;

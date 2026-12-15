@@ -1,6 +1,6 @@
 import { normalizeUserSettings, type UserSettings } from '../types/settings';
 import type { PriceSource, Trade, TradeNote, TradeStatus } from '../types/trade';
-import { calculatePnl } from './pricing';
+import { calculatePnl, normalizeUsTicker } from './pricing';
 
 export const BACKUP_FORMAT_VERSION = 2;
 export const CURRENT_SCHEMA_VERSION = 2;
@@ -51,6 +51,11 @@ function asFiniteNumber(val: unknown): number | null {
   return null;
 }
 
+function asPositiveNumber(val: unknown): number | null {
+  const n = asFiniteNumber(val);
+  return n !== null && n > 0 ? n : null;
+}
+
 function normalizeTrade(raw: unknown): Trade | null {
   if (!raw || typeof raw !== 'object') return null;
   const r = raw as Record<string, unknown>;
@@ -58,7 +63,7 @@ function normalizeTrade(raw: unknown): Trade | null {
   const id = typeof r.id === 'string' && r.id.trim() ? r.id.trim() : null;
   const symbol =
     typeof r.symbol === 'string' && r.symbol.trim()
-      ? r.symbol.trim().toUpperCase()
+      ? normalizeUsTicker(r.symbol)
       : null;
   const buyAt = asFiniteNumber(r.buyAt);
   const buyPrice = asFiniteNumber(r.buyPrice);
@@ -102,21 +107,21 @@ function normalizeTrade(raw: unknown): Trade | null {
         : symbol,
     buyAt,
     buyPrice,
-    marketPriceAtBuy: asFiniteNumber(r.marketPriceAtBuy),
+    marketPriceAtBuy: asPositiveNumber(r.marketPriceAtBuy),
     priceSource,
-    shares: asFiniteNumber(r.shares),
+    shares: asPositiveNumber(r.shares),
     buyReason: typeof r.buyReason === 'string' ? r.buyReason : '',
     thesisTags,
     estimatedSellAt: estimatedSellAt ?? buyAt + 180 * 24 * 60 * 60 * 1000,
     estimatedSellLabel:
       typeof r.estimatedSellLabel === 'string' ? r.estimatedSellLabel : null,
-    targetSellPrice: asFiniteNumber(r.targetSellPrice),
+    targetSellPrice: asPositiveNumber(r.targetSellPrice),
     exitCondition: typeof r.exitCondition === 'string' ? r.exitCondition : null,
     reminderEnabled: Boolean(r.reminderEnabled),
     reminderId: null, // Re-scheduled cleanly on the restored device
     status,
     sellAt: asFiniteNumber(r.sellAt),
-    sellPrice: asFiniteNumber(r.sellPrice),
+    sellPrice: asPositiveNumber(r.sellPrice),
     sellReflection:
       typeof r.sellReflection === 'string' ? r.sellReflection : null,
     createdAt: asFiniteNumber(r.createdAt) ?? now,

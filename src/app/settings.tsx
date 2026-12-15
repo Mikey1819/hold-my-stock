@@ -232,12 +232,12 @@ export default function SettingsScreen() {
     }
   };
 
-  const handleImportPasted = async () => {
+  const handleImportPasted = async (mode: 'merge' | 'replace') => {
     try {
       const backup = parseBackupPayload(pastedJson);
       setPasteModalOpen(false);
       setPastedJson('');
-      confirmRestoreMode(backup);
+      await runImportWithMode(backup, mode);
     } catch (err) {
       notify('Invalid JSON', err instanceof Error ? err.message : 'Could not parse backup.');
     }
@@ -1084,10 +1084,24 @@ export default function SettingsScreen() {
                 </Text>
               </Pressable>
               <Pressable
-                onPress={handleImportPasted}
+                onPress={() => void handleImportPasted('replace')}
+                style={[
+                  styles.secondaryBtn,
+                  {
+                    backgroundColor: c.surfaceAlt,
+                    borderColor: c.border,
+                    paddingHorizontal: 12,
+                  },
+                ]}>
+                <Text style={[styles.secondaryBtnText, { color: c.loss }]}>
+                  Replace All
+                </Text>
+              </Pressable>
+              <Pressable
+                onPress={() => void handleImportPasted('merge')}
                 style={[styles.primaryBtn, { backgroundColor: c.accent }]}>
                 <Text style={[styles.primaryBtnText, { color: c.accentText }]}>
-                  Restore
+                  Merge (Safe)
                 </Text>
               </Pressable>
             </View>

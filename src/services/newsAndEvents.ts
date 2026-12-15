@@ -1,5 +1,6 @@
 import type { StockEvent, StockNewsItem, Trade } from '../types/trade';
 import { formatDateShort } from '../utils/format';
+import { normalizeUsTicker, toNasdaqTicker } from '../utils/pricing';
 import { parseYahooRss } from '../utils/rss';
 import { httpGetJson, httpGetJsonWithRetry, httpGetText } from './http';
 
@@ -224,7 +225,8 @@ export async function fetchStockNews(
   limit = 8,
   forceRefresh = false
 ): Promise<StockNewsItem[]> {
-  const sym = symbol.trim().toUpperCase();
+  const sym = normalizeUsTicker(symbol);
+  const nasdaqSym = toNasdaqTicker(sym);
   const cached = newsCache.get(sym);
   if (!forceRefresh && cached && Date.now() - cached.fetchedAt < CACHE_TTL_MS) {
     return cached.data.slice(0, limit);
@@ -247,7 +249,7 @@ export async function fetchStockNews(
   if (items.length === 0) {
     try {
       const nasdaqUrl = `https://api.nasdaq.com/api/news/topic/articlebysymbol?q=${encodeURIComponent(
-        sym
+        nasdaqSym
       )}|stocks&offset=0&limit=${Math.max(limit, 8)}&fallback=false`;
       const json = await httpGetJson<NasdaqNewsResponse>(nasdaqUrl);
       for (const row of json.data?.rows ?? []) {
@@ -279,7 +281,8 @@ export async function fetchStockUpcomingEvents(
   symbol: string,
   forceRefresh = false
 ): Promise<StockEvent[]> {
-  const sym = symbol.trim().toUpperCase();
+  const sym = normalizeUsTicker(symbol);
+  const nasdaqSym = toNasdaqTicker(sym);
   const cached = eventsCache.get(sym);
   if (!forceRefresh && cached && Date.now() - cached.fetchedAt < CACHE_TTL_MS) {
     return cached.data;
@@ -290,7 +293,7 @@ export async function fetchStockUpcomingEvents(
   // Query Nasdaq earnings then dividends sequentially with automatic retry on transient Akamai drops
   try {
     const earnPayload = await httpGetJsonWithRetry<NasdaqEarningsPayload>(
-      `https://api.nasdaq.com/api/analyst/${encodeURIComponent(sym)}/earnings-date`,
+      `https://api.nasdaq.com/api/analyst/${encodeURIComponent(nasdaqSym)}/earnings-date`,
       7000,
       1
     );
@@ -301,11 +304,19 @@ export async function fetchStockUpcomingEvents(
   }
 
   try {
-    const divPayload = await httpGetJsonWithRetry<NasdaqDividendsPayload>(
-      `https://api.nasdaq.com/api/quote/${encodeURIComponent(sym)}/dividends?assetclass=stocks`,
+    let divPayload = await httpGetJsonWithRetry<NasdaqDividendsPayload>(
+      `https://api.nasdaq.com/api/quote/${encodeURIComponent(nasdaqSym)}/dividends?assetclass=stocks`,
       7000,
       1
     );
+    // Nasdaq returns data: null for ETFs (SPY, QQQ, VOO, SCHD) under assetclass=stocks; retry with assetclass=etf
+    if (!divPayload?.data) {
+      divPayload = await httpGetJsonWithRetry<NasdaqDividendsPayload>(
+        `https://api.nasdaq.com/api/quote/${encodeURIComponent(nasdaqSym)}/dividends?assetclass=etf`,
+        7000,
+        0
+      );
+    }
     events.push(...parseNasdaqDividends(sym, divPayload));
   } catch {
     // Continue even if dividends endpoint fails or times out

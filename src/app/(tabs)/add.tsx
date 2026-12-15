@@ -29,7 +29,7 @@ import {
   type StockSearchResult,
 } from '@/types/trade';
 import { formatCurrency, formatDateShort, formatPercent } from '@/utils/format';
-import { addMonths } from '@/utils/pricing';
+import { addMonths, normalizeUsTicker, parseNumericInput } from '@/utils/pricing';
 
 const POPULAR_TICKERS: StockSearchResult[] = [
   { symbol: 'AAPL', name: 'Apple Inc.', exchange: 'NASDAQ', type: 'EQUITY' },
@@ -226,12 +226,12 @@ export default function LogBuyScreen() {
     setReminderEnabled(settings.defaultReminderEnabled);
   };
 
-  const parsedBuyPrice = parseFloat(buyPriceText.replace(/,/g, '.'));
+  const parsedBuyPrice = parseNumericInput(buyPriceText);
   const parsedShares = sharesText.trim()
-    ? parseFloat(sharesText.replace(/,/g, '.'))
+    ? parseNumericInput(sharesText)
     : null;
   const parsedTarget = targetPriceText.trim()
-    ? parseFloat(targetPriceText.replace(/,/g, '.'))
+    ? parseNumericInput(targetPriceText)
     : null;
 
   const estimatedTotalCost =
@@ -253,8 +253,8 @@ export default function LogBuyScreen() {
       : null;
 
   const handleSave = async () => {
-    const finalSymbol = (selectedStock?.symbol || query.trim()).toUpperCase();
-    if (!finalSymbol || !/^[A-Z]{1,6}(?:[.-][A-Z])?$/.test(finalSymbol)) {
+    const finalSymbol = normalizeUsTicker(selectedStock?.symbol || query);
+    if (!finalSymbol || !/^[A-Z]{1,6}(?:-[A-Z])?$/.test(finalSymbol)) {
       Alert.alert('Pick a US stock', 'Search and select a valid US ticker first.');
       return;
     }
@@ -572,7 +572,7 @@ export default function LogBuyScreen() {
           )}
 
           <View style={styles.twoColRow}>
-            <View style={{ flex: 1.2 }}>
+            <View style={{ flex: 1.2, minWidth: 0 }}>
               <Text style={[styles.fieldLabel, { color: c.textSecondary }]}>
                 {isWatching ? 'Target Entry Price (USD) *' : 'Buy Price (USD) *'}
               </Text>
@@ -599,7 +599,7 @@ export default function LogBuyScreen() {
             </View>
 
             {!isWatching && (
-              <View style={{ flex: 0.9 }}>
+              <View style={{ flex: 0.9, minWidth: 0 }}>
                 <Text style={[styles.fieldLabel, { color: c.textSecondary }]}>
                   Shares (optional)
                 </Text>
@@ -796,7 +796,7 @@ export default function LogBuyScreen() {
           />
 
           <View style={styles.twoColRow}>
-            <View style={{ flex: 1.2 }}>
+            <View style={{ flex: 1.2, minWidth: 0 }}>
               <Text style={[styles.fieldLabel, { color: c.textSecondary }]}>
                 Timeline Note (optional)
               </Text>
@@ -816,7 +816,7 @@ export default function LogBuyScreen() {
               />
             </View>
 
-            <View style={{ flex: 0.9 }}>
+            <View style={{ flex: 0.9, minWidth: 0 }}>
               <Text style={[styles.fieldLabel, { color: c.textSecondary }]}>
                 Target Price ($)
               </Text>
@@ -1040,6 +1040,8 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     height: 44,
     gap: 4,
+    overflow: 'hidden',
+    minWidth: 0,
   },
   prefixDollar: {
     fontSize: 15,
@@ -1047,6 +1049,8 @@ const styles = StyleSheet.create({
   },
   numInput: {
     flex: 1,
+    minWidth: 0,
+    width: '100%',
     fontSize: 16,
     fontWeight: '700',
   },
@@ -1056,6 +1060,8 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     height: 44,
     fontSize: 14,
+    minWidth: 0,
+    width: '100%',
   },
   linkStatusRow: {
     flexDirection: 'row',
