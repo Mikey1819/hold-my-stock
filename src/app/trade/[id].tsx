@@ -31,7 +31,7 @@ import { addTradeNote, deleteTradeNote, listTradeNotes } from '@/db/tradesRepo';
 import { usePalette } from '@/hooks/use-palette';
 import { useSettings } from '@/hooks/use-settings';
 import { useTrades } from '@/hooks/use-trades';
-import { fetchQuote } from '@/services/marketData';
+import { fetchPriceAtTimestamp, fetchQuote } from '@/services/marketData';
 import {
   buildUnifiedEventsForTrades,
   fetchStockNews,
@@ -52,7 +52,12 @@ import {
   formatPercent,
   formatRelativeTime,
 } from '@/utils/format';
-import { calculatePnl, getDaysHeld, getSellCountdown } from '@/utils/pricing';
+import {
+  calculateAveragedPosition,
+  calculatePnl,
+  getDaysHeld,
+  getSellCountdown,
+} from '@/utils/pricing';
 
 export default function TradeDetailScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
@@ -92,13 +97,30 @@ export default function TradeDetailScreen() {
   const [sellPriceText, setSellPriceText] = useState('');
   const [sellReflection, setSellReflection] = useState('');
 
-  // Edit Thesis / Sell Plan Modal
+  // Edit Thesis / Buy Receipt / Sell Plan Modal
   const [editModalVisible, setEditModalVisible] = useState(false);
+  const [draftBuyAt, setDraftBuyAt] = useState<number>(Date.now());
+  const [draftBuyPrice, setDraftBuyPrice] = useState('');
+  const [draftMarketPriceAtBuy, setDraftMarketPriceAtBuy] = useState<number | null>(null);
+  const [draftShares, setDraftShares] = useState('');
   const [draftReason, setDraftReason] = useState('');
+  const [draftTags, setDraftTags] = useState<string[]>([]);
   const [draftSellAt, setDraftSellAt] = useState<number>(Date.now());
   const [draftSellLabel, setDraftSellLabel] = useState('');
   const [draftTargetPrice, setDraftTargetPrice] = useState('');
   const [draftExitCondition, setDraftExitCondition] = useState('');
+  const [syncingEditPrice, setSyncingEditPrice] = useState(false);
+  const [editSyncHint, setEditSyncHint] = useState<string | null>(null);
+
+  // Add-More-Shares (Cost Basis Averaging) Modal
+  const [addSharesVisible, setAddSharesVisible] = useState(false);
+  const [trancheAt, setTrancheAt] = useState<number>(Date.now());
+  const [tranchePriceText, setTranchePriceText] = useState('');
+  const [trancheSharesText, setTrancheSharesText] = useState('');
+  const [existingSharesDraft, setExistingSharesDraft] = useState('');
+  const [trancheNoteText, setTrancheNoteText] = useState('');
+  const [syncingTranchePrice, setSyncingTranchePrice] = useState(false);
+  const [trancheSyncHint, setTrancheSyncHint] = useState<string | null>(null);
 
   const loadStockDetails = useCallback(
     async (force = false) => {
@@ -161,6 +183,14 @@ export default function TradeDetailScreen() {
     ? computeHoldProgress(trade.buyAt, trade.estimatedSellAt)
     : null;
 
+  const notify = (title: string, msg: string) => {
+    if (Platform.OS === 'web' && typeof window !== 'undefined' && window.alert) {
+      window.alert(`${title}\n\n${msg}`);
+    } else {
+      Alert.alert(title, msg);
+    }
+  };
+
   const openCloseModal = () => {
     setSellAt(Date.now());
     setSellPriceText(
@@ -173,7 +203,7 @@ export default function TradeDetailScreen() {
   const handleConfirmClose = async () => {
     const price = parseFloat(sellPriceText.replace(/,/g, '.'));
     if (!Number.isFinite(price) || price <= 0) {
-      Alert.alert('Enter sell price', 'Please enter a valid sell price in USD.');
+      notify('Enter sell price', 'Please enter a valid sell price in USD.');
       return;
     }
     await markTradeClosed(trade.id, {
@@ -185,19 +215,61 @@ export default function TradeDetailScreen() {
   };
 
   const openEditModal = () => {
+    setDraftBuyAt(trade.buyAt);
+    setDraftBuyPrice(trade.buyPrice.toFixed(2));
+    setDraftMarketPriceAtBuy(trade.marketPriceAtBuy);
+    setDraftShares(trade.shares !== null ? String(trade.shares) : '');
     setDraftReason(trade.buyReason);
+    setDraftTags([...trade.thesisTags]);
     setDraftSellAt(trade.estimatedSellAt);
     setDraftSellLabel(trade.estimatedSellLabel ?? '');
     setDraftTargetPrice(
       trade.targetSellPrice !== null ? String(trade.targetSellPrice) : ''
     );
     setDraftExitCondition(trade.exitCondition ?? '');
+    setEditSyncHint(null);
     setEditModalVisible(true);
   };
 
+  const handleSyncEditPriceToTime = async (targetMs: number = draftBuyAt) => {
+    setSyncingEditPrice(true);
+    setEditSyncHint(null);
+    try {
+      const res = await fetchPriceAtTimestamp(trade.symbol, targetMs);
+      setDraftBuyPrice(res.price.toFixed(2));
+      setDraftMarketPriceAtBuy(res.price);
+      setEditSyncHint(`Synced · ${res.note}`);
+    } catch {
+      setEditSyncHint('Could not fetch historical price — enter manually.');
+    } finally {
+      setSyncingEditPrice(false);
+    }
+  };
+
+  const toggleDraftTag = (tag: string) => {
+    setDraftTags((prev) =>
+      prev.includes(tag) ? prev.filter((t) => t !== tag) : [...prev, tag]
+    );
+  };
+
   const handleConfirmEdit = async () => {
+    const parsedBuyPrice = parseFloat(draftBuyPrice.replace(/,/g, '.'));
+    if (!Number.isFinite(parsedBuyPrice) || parsedBuyPrice <= 0) {
+      notify('Invalid buy price', 'Buy price must be a positive number.');
+      return;
+    }
+    const parsedShares = draftShares.trim()
+      ? parseFloat(draftShares.replace(/,/g, '.'))
+      : null;
+    if (
+      parsedShares !== null &&
+      (!Number.isFinite(parsedShares) || parsedShares <= 0)
+    ) {
+      notify('Invalid shares', 'Shares must be a positive number (or blank).');
+      return;
+    }
     if (!draftReason.trim()) {
-      Alert.alert('Reason required', 'Keep your buy thesis non-empty.');
+      notify('Reason required', 'Keep your buy thesis non-empty.');
       return;
     }
     const parsedTarget = draftTargetPrice.trim()
@@ -207,18 +279,93 @@ export default function TradeDetailScreen() {
       parsedTarget !== null &&
       (!Number.isFinite(parsedTarget) || parsedTarget <= 0)
     ) {
-      Alert.alert('Invalid target price', 'Target price must be a positive number.');
+      notify('Invalid target price', 'Target price must be a positive number.');
       return;
     }
 
     await editTrade(trade.id, {
+      buyAt: draftBuyAt,
+      buyPrice: parsedBuyPrice,
+      marketPriceAtBuy: draftMarketPriceAtBuy,
+      shares: parsedShares,
       buyReason: draftReason.trim(),
+      thesisTags: draftTags,
       estimatedSellAt: draftSellAt,
       estimatedSellLabel: draftSellLabel.trim() || null,
       targetSellPrice: parsedTarget,
       exitCondition: draftExitCondition.trim() || null,
     });
     setEditModalVisible(false);
+  };
+
+  const openAddSharesModal = () => {
+    setTrancheAt(Date.now());
+    setTranchePriceText(
+      activeQuote ? activeQuote.price.toFixed(2) : trade.buyPrice.toFixed(2)
+    );
+    setTrancheSharesText('');
+    setExistingSharesDraft(trade.shares !== null ? String(trade.shares) : '');
+    setTrancheNoteText('');
+    setTrancheSyncHint(activeQuote ? 'Pre-filled with latest US quote' : null);
+    setAddSharesVisible(true);
+  };
+
+  const handleSyncTranchePrice = async (targetMs: number = trancheAt) => {
+    setSyncingTranchePrice(true);
+    setTrancheSyncHint(null);
+    try {
+      const res = await fetchPriceAtTimestamp(trade.symbol, targetMs);
+      setTranchePriceText(res.price.toFixed(2));
+      setTrancheSyncHint(`Synced · ${res.note}`);
+    } catch {
+      setTrancheSyncHint('Could not fetch price — enter tranche fill manually.');
+    } finally {
+      setSyncingTranchePrice(false);
+    }
+  };
+
+  const parsedBaseShares =
+    trade.shares !== null
+      ? trade.shares
+      : parseFloat(existingSharesDraft.replace(/,/g, '.'));
+  const parsedTrancheShares = parseFloat(trancheSharesText.replace(/,/g, '.'));
+  const parsedTranchePrice = parseFloat(tranchePriceText.replace(/,/g, '.'));
+  const averagedPreview = calculateAveragedPosition(
+    parsedBaseShares,
+    trade.buyPrice,
+    parsedTrancheShares,
+    parsedTranchePrice
+  );
+
+  const handleConfirmAddShares = async () => {
+    if (!averagedPreview) {
+      notify(
+        'Enter valid share counts & price',
+        trade.shares === null
+          ? 'Enter your existing shares, added shares, and buy price to average cost basis.'
+          : 'Enter a positive share count and buy price.'
+      );
+      return;
+    }
+
+    const reasonSuffix = trancheNoteText.trim()
+      ? ` — ${trancheNoteText.trim()}`
+      : '';
+    const receipt = `Added +${parsedTrancheShares} sh @ ${formatCurrency(
+      parsedTranchePrice
+    )} (${formatDateShort(trancheAt)}) · New avg ${formatCurrency(
+      averagedPreview.newAvgPrice
+    )} across ${averagedPreview.totalShares} sh${reasonSuffix}`;
+    // Write note BEFORE editTrade so any reactive reload reads the persisted tranche note cleanly
+    const createdNote = await addTradeNote(trade.id, receipt);
+    setNotes((prev) => [createdNote, ...prev]);
+
+    await editTrade(trade.id, {
+      buyPrice: averagedPreview.newAvgPrice,
+      shares: averagedPreview.totalShares,
+      priceSource: 'manual',
+    });
+    setAddSharesVisible(false);
   };
 
   const handleToggleReminder = async (enabled: boolean) => {
@@ -611,14 +758,28 @@ export default function TradeDetailScreen() {
         {/* Actions */}
         <View style={styles.actionRow}>
           {!isClosed ? (
-            <Pressable
-              onPress={openCloseModal}
-              style={[styles.primaryAction, { backgroundColor: c.accent }]}>
-              <Ionicons name="checkmark-done" size={18} color={c.accentText} />
-              <Text style={[styles.primaryActionText, { color: c.accentText }]}>
-                Close Position
-              </Text>
-            </Pressable>
+            <>
+              <Pressable
+                onPress={openAddSharesModal}
+                style={[
+                  styles.secondaryAction,
+                  { backgroundColor: c.surface, borderColor: c.accent },
+                ]}>
+                <Ionicons name="add-circle-outline" size={18} color={c.accent} />
+                <Text style={[styles.secondaryActionText, { color: c.accent }]}>
+                  Add Shares
+                </Text>
+              </Pressable>
+
+              <Pressable
+                onPress={openCloseModal}
+                style={[styles.primaryAction, { backgroundColor: c.accent }]}>
+                <Ionicons name="checkmark-done" size={18} color={c.accentText} />
+                <Text style={[styles.primaryActionText, { color: c.accentText }]}>
+                  Close
+                </Text>
+              </Pressable>
+            </>
           ) : (
             <Pressable
               onPress={() => void reopenClosedTrade(trade.id)}
@@ -835,44 +996,199 @@ export default function TradeDetailScreen() {
               </Pressable>
             </View>
           </View>
-
-          {/* Holding Horizon Progress Bar */}
-          {holdProgress && (
-            <View style={styles.holdProgressWrap}>
-              <View style={styles.holdProgressRow}>
-                <Text style={[styles.holdProgressLabel, { color: c.textSecondary }]}>
-                  Hold timeline · {holdProgress.elapsedDays}d / {holdProgress.totalDays}d
-                </Text>
-                <Text
-                  style={[
-                    styles.holdProgressPct,
-                    { color: holdProgress.isOverdue ? c.loss : c.accent },
-                  ]}>
-                  {holdProgress.isOverdue
-                    ? 'Past planned sell date'
-                    : `${Math.round(holdProgress.ratio * 100)}% elapsed`}
-                </Text>
-              </View>
-              <View style={[styles.progressTrack, { backgroundColor: c.surfaceAlt }]}>
-                <View
-                  style={[
-                    styles.progressFill,
-                    {
-                      width: `${Math.max(3, Math.round(holdProgress.ratio * 100))}%`,
-                      backgroundColor: holdProgress.isOverdue ? c.loss : c.accent,
-                    },
-                  ]}
-                />
-              </View>
-            </View>
-          )}
         </View>
-
-        {/* Interactive Price Chart with Buy & Target Pins */}
-        <StockPriceChart trade={trade} refreshNonce={refreshNonce} />
       </Modal>
 
-      {/* Edit Thesis Modal */}
+      {/* Add-More-Shares (Cost Basis Averaging) Modal */}
+      <Modal
+        visible={addSharesVisible}
+        transparent
+        animationType="slide"
+        onRequestClose={() => setAddSharesVisible(false)}>
+        <View style={styles.modalBackdrop}>
+          <ScrollView
+            contentContainerStyle={{ justifyContent: 'center', flexGrow: 1 }}
+            keyboardShouldPersistTaps="handled">
+            <View
+              style={[
+                styles.modalCard,
+                { backgroundColor: c.surface, borderColor: c.border },
+              ]}>
+              <Text style={[styles.modalTitle, { color: c.text }]}>
+                Add {trade.symbol} Shares (Average In)
+              </Text>
+
+              <View style={styles.syncLabelRow}>
+                <Text style={[styles.fieldLabel, { color: c.textSecondary }]}>
+                  Buy Date & Time
+                </Text>
+                <Pressable
+                  onPress={() => void handleSyncTranchePrice(trancheAt)}
+                  disabled={syncingTranchePrice}
+                  style={[styles.syncPill, { backgroundColor: c.accentSoft }]}>
+                  {syncingTranchePrice ? (
+                    <ActivityIndicator size="small" color={c.accent} />
+                  ) : (
+                    <>
+                      <Ionicons name="refresh" size={12} color={c.accent} />
+                      <Text style={[styles.syncPillText, { color: c.accent }]}>
+                        Sync price
+                      </Text>
+                    </>
+                  )}
+                </Pressable>
+              </View>
+              <DateTimeField
+                valueMs={trancheAt}
+                onChange={(ms) => {
+                  const clamped = Math.min(ms, Date.now());
+                  setTrancheAt(clamped);
+                  void handleSyncTranchePrice(clamped);
+                }}
+                includeTime
+                maximumDate={new Date()}
+              />
+
+              {trade.shares === null && (
+                <>
+                  <Text style={[styles.fieldLabel, { color: c.textSecondary, marginTop: 10 }]}>
+                    Your Existing Shares (bought @ {formatCurrency(trade.buyPrice)})
+                  </Text>
+                  <TextInput
+                    value={existingSharesDraft}
+                    onChangeText={setExistingSharesDraft}
+                    keyboardType="decimal-pad"
+                    placeholder="e.g. 5"
+                    placeholderTextColor={c.textMuted}
+                    style={[
+                      styles.modalInput,
+                      {
+                        backgroundColor: c.surfaceAlt,
+                        borderColor: c.border,
+                        color: c.text,
+                      },
+                    ]}
+                  />
+                </>
+              )}
+
+              <View style={styles.twoColModalRow}>
+                <View style={{ flex: 1 }}>
+                  <Text style={[styles.fieldLabel, { color: c.textSecondary, marginTop: 10 }]}>
+                    Added Shares *
+                  </Text>
+                  <TextInput
+                    value={trancheSharesText}
+                    onChangeText={setTrancheSharesText}
+                    keyboardType="decimal-pad"
+                    placeholder="e.g. 3"
+                    placeholderTextColor={c.textMuted}
+                    style={[
+                      styles.modalInput,
+                      {
+                        backgroundColor: c.surfaceAlt,
+                        borderColor: c.border,
+                        color: c.text,
+                      },
+                    ]}
+                  />
+                </View>
+
+                <View style={{ flex: 1 }}>
+                  <Text style={[styles.fieldLabel, { color: c.textSecondary, marginTop: 10 }]}>
+                    Fill Price (USD) *
+                  </Text>
+                  <TextInput
+                    value={tranchePriceText}
+                    onChangeText={setTranchePriceText}
+                    keyboardType="decimal-pad"
+                    placeholder="0.00"
+                    placeholderTextColor={c.textMuted}
+                    style={[
+                      styles.modalInput,
+                      {
+                        backgroundColor: c.surfaceAlt,
+                        borderColor: c.border,
+                        color: c.text,
+                      },
+                    ]}
+                  />
+                </View>
+              </View>
+
+              {trancheSyncHint && (
+                <Text style={[styles.syncHintText, { color: c.accent }]}>
+                  {trancheSyncHint}
+                </Text>
+              )}
+
+              {averagedPreview && (
+                <View
+                  style={[
+                    styles.avgPreviewBox,
+                    { backgroundColor: c.accentSoft, borderColor: c.accent },
+                  ]}>
+                  <Text style={[styles.metaLabel, { color: c.accent }]}>
+                    NEW WEIGHTED COST BASIS
+                  </Text>
+                  <Text style={[styles.avgPreviewMain, { color: c.text }]}>
+                    {averagedPreview.totalShares} sh @{' '}
+                    {formatCurrency(averagedPreview.newAvgPrice)}{' '}
+                    <Text
+                      style={{
+                        color:
+                          averagedPreview.avgPriceDelta <= 0 ? c.profit : c.warning,
+                        fontWeight: '800',
+                      }}>
+                      ({formatCurrency(averagedPreview.avgPriceDelta, true)}/sh)
+                    </Text>
+                  </Text>
+                  <Text style={[styles.metaSub, { color: c.textSecondary }]}>
+                    Total invested: {formatCurrency(averagedPreview.totalCostBasis)}
+                  </Text>
+                </View>
+              )}
+
+              <Text style={[styles.fieldLabel, { color: c.textSecondary, marginTop: 10 }]}>
+                Why are you adding? (logged as check-in note)
+              </Text>
+              <TextInput
+                value={trancheNoteText}
+                onChangeText={setTrancheNoteText}
+                placeholder="e.g. Averaging down on pullback after strong guidance"
+                placeholderTextColor={c.textMuted}
+                style={[
+                  styles.modalInput,
+                  {
+                    backgroundColor: c.surfaceAlt,
+                    borderColor: c.border,
+                    color: c.text,
+                  },
+                ]}
+              />
+
+              <View style={styles.modalActions}>
+                <Pressable
+                  onPress={() => setAddSharesVisible(false)}
+                  style={styles.modalCancel}>
+                  <Text style={{ color: c.textSecondary, fontWeight: '700' }}>
+                    Cancel
+                  </Text>
+                </Pressable>
+                <Pressable
+                  onPress={handleConfirmAddShares}
+                  style={[styles.modalConfirm, { backgroundColor: c.accent }]}>
+                  <Text style={{ color: c.accentText, fontWeight: '800' }}>
+                    Add Shares
+                  </Text>
+                </Pressable>
+              </View>
+            </View>
+          </ScrollView>
+        </View>
+      </Modal>
+
+      {/* Edit Thesis, Buy Receipt & Sell Plan Modal */}
       <Modal
         visible={editModalVisible}
         transparent
@@ -880,17 +1196,95 @@ export default function TradeDetailScreen() {
         onRequestClose={() => setEditModalVisible(false)}>
         <View style={styles.modalBackdrop}>
           <ScrollView
-            contentContainerStyle={{ justifyContent: 'center', flexGrow: 1 }}>
+            contentContainerStyle={{ justifyContent: 'center', flexGrow: 1 }}
+            keyboardShouldPersistTaps="handled">
             <View
               style={[
                 styles.modalCard,
                 { backgroundColor: c.surface, borderColor: c.border },
               ]}>
               <Text style={[styles.modalTitle, { color: c.text }]}>
-                Edit {trade.symbol} Plan
+                Edit {trade.symbol} Receipt & Plan
               </Text>
 
-              <Text style={[styles.fieldLabel, { color: c.textSecondary }]}>
+              <View style={styles.syncLabelRow}>
+                <Text style={[styles.fieldLabel, { color: c.textSecondary }]}>
+                  Buy Date & Time
+                </Text>
+                <Pressable
+                  onPress={() => void handleSyncEditPriceToTime(draftBuyAt)}
+                  disabled={syncingEditPrice}
+                  style={[styles.syncPill, { backgroundColor: c.accentSoft }]}>
+                  {syncingEditPrice ? (
+                    <ActivityIndicator size="small" color={c.accent} />
+                  ) : (
+                    <>
+                      <Ionicons name="refresh" size={12} color={c.accent} />
+                      <Text style={[styles.syncPillText, { color: c.accent }]}>
+                        Sync price to time
+                      </Text>
+                    </>
+                  )}
+                </Pressable>
+              </View>
+              <DateTimeField
+                valueMs={draftBuyAt}
+                onChange={(ms) => setDraftBuyAt(Math.min(ms, Date.now()))}
+                includeTime
+                maximumDate={new Date()}
+              />
+
+              <View style={styles.twoColModalRow}>
+                <View style={{ flex: 1 }}>
+                  <Text style={[styles.fieldLabel, { color: c.textSecondary, marginTop: 10 }]}>
+                    Buy Price (USD) *
+                  </Text>
+                  <TextInput
+                    value={draftBuyPrice}
+                    onChangeText={setDraftBuyPrice}
+                    keyboardType="decimal-pad"
+                    placeholder="0.00"
+                    placeholderTextColor={c.textMuted}
+                    style={[
+                      styles.modalInput,
+                      {
+                        backgroundColor: c.surfaceAlt,
+                        borderColor: c.border,
+                        color: c.text,
+                      },
+                    ]}
+                  />
+                </View>
+
+                <View style={{ flex: 1 }}>
+                  <Text style={[styles.fieldLabel, { color: c.textSecondary, marginTop: 10 }]}>
+                    Shares (optional)
+                  </Text>
+                  <TextInput
+                    value={draftShares}
+                    onChangeText={setDraftShares}
+                    keyboardType="decimal-pad"
+                    placeholder="Blank"
+                    placeholderTextColor={c.textMuted}
+                    style={[
+                      styles.modalInput,
+                      {
+                        backgroundColor: c.surfaceAlt,
+                        borderColor: c.border,
+                        color: c.text,
+                      },
+                    ]}
+                  />
+                </View>
+              </View>
+
+              {editSyncHint && (
+                <Text style={[styles.syncHintText, { color: c.accent }]}>
+                  {editSyncHint}
+                </Text>
+              )}
+
+              <Text style={[styles.fieldLabel, { color: c.textSecondary, marginTop: 10 }]}>
                 Why I Bought
               </Text>
               <TextInput
@@ -908,6 +1302,35 @@ export default function TradeDetailScreen() {
                   },
                 ]}
               />
+
+              <Text style={[styles.fieldLabel, { color: c.textSecondary, marginTop: 10 }]}>
+                Thesis Tags
+              </Text>
+              <View style={styles.tagsRow}>
+                {settings.thesisTags.map((tag) => {
+                  const active = draftTags.includes(tag);
+                  return (
+                    <Pressable
+                      key={tag}
+                      onPress={() => toggleDraftTag(tag)}
+                      style={[
+                        styles.tagChip,
+                        {
+                          backgroundColor: active ? c.accent : c.surfaceAlt,
+                          borderColor: active ? c.accent : c.border,
+                        },
+                      ]}>
+                      <Text
+                        style={[
+                          styles.tagText,
+                          { color: active ? c.accentText : c.textSecondary },
+                        ]}>
+                        {tag}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
 
               <Text style={[styles.fieldLabel, { color: c.textSecondary, marginTop: 10 }]}>
                 Estimated Sell Date
@@ -1289,5 +1712,44 @@ const styles = StyleSheet.create({
     paddingHorizontal: 18,
     paddingVertical: 10,
     borderRadius: 10,
+  },
+  syncLabelRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 4,
+  },
+  syncPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 7,
+  },
+  syncPillText: {
+    fontSize: 11,
+    fontWeight: '800',
+  },
+  twoColModalRow: {
+    flexDirection: 'row',
+    gap: 10,
+  },
+  syncHintText: {
+    fontSize: 12,
+    marginTop: 5,
+    fontWeight: '600',
+  },
+  avgPreviewBox: {
+    marginTop: 10,
+    borderRadius: 10,
+    borderWidth: 1,
+    padding: 11,
+    gap: 4,
+  },
+  avgPreviewMain: {
+    fontSize: 15,
+    fontWeight: '800',
+    fontVariant: ['tabular-nums'],
   },
 });

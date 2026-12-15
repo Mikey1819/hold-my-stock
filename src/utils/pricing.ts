@@ -250,3 +250,43 @@ export function addMonths(baseMs: number, months: number): number {
   }
   return d.getTime();
 }
+
+export interface AveragedPosition {
+  totalShares: number;
+  newAvgPrice: number;
+  totalCostBasis: number;
+  avgPriceDelta: number;
+}
+
+export function calculateAveragedPosition(
+  existingShares: number,
+  existingAvgPrice: number,
+  addedShares: number,
+  addedPrice: number
+): AveragedPosition | null {
+  if (
+    !Number.isFinite(existingShares) ||
+    existingShares <= 0 ||
+    !Number.isFinite(existingAvgPrice) ||
+    existingAvgPrice <= 0 ||
+    !Number.isFinite(addedShares) ||
+    addedShares <= 0 ||
+    !Number.isFinite(addedPrice) ||
+    addedPrice <= 0
+  ) {
+    return null;
+  }
+
+  const totalShares = Math.round((existingShares + addedShares) * 10000) / 10000;
+  const rawCost = existingShares * existingAvgPrice + addedShares * addedPrice;
+  const newAvgPrice = roundPrice(rawCost / totalShares);
+  const totalCostBasis = roundPrice(rawCost);
+  const avgPriceDelta = roundPrice(newAvgPrice - existingAvgPrice);
+
+  return {
+    totalShares,
+    newAvgPrice,
+    totalCostBasis,
+    avgPriceDelta,
+  };
+}

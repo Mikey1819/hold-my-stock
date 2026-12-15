@@ -29,6 +29,7 @@ import {
 } from '../src/utils/chartSeries.ts';
 import {
   addMonths,
+  calculateAveragedPosition,
   calculatePnl,
   findNearestCandle,
   getSellCountdown,
@@ -447,4 +448,22 @@ test('history analytics calculates tag win rates, target hits, and exit timing a
   assert.equal(stats.worstTrade?.symbol, 'TSLA');
   assert.equal(stats.tagStats[0].winRate, 100);
   assert.equal(stats.tagStats[stats.tagStats.length - 1].tag, 'Swing Trade');
+});
+
+test('calculateAveragedPosition computes exact weighted cost basis on averaging down/up', () => {
+  const avgDown = calculateAveragedPosition(5, 310.0, 5, 290.0);
+  assert.ok(avgDown);
+  assert.equal(avgDown.totalShares, 10);
+  assert.equal(avgDown.newAvgPrice, 300.0);
+  assert.equal(avgDown.totalCostBasis, 3000.0);
+  assert.equal(avgDown.avgPriceDelta, -10.0);
+
+  const avgUp = calculateAveragedPosition(4, 100.0, 6, 125.0);
+  assert.ok(avgUp);
+  assert.equal(avgUp.totalShares, 10);
+  assert.equal(avgUp.newAvgPrice, 115.0);
+  assert.equal(avgUp.avgPriceDelta, 15.0);
+
+  assert.equal(calculateAveragedPosition(0, 100, 5, 110), null);
+  assert.equal(calculateAveragedPosition(5, 100, -2, 110), null);
 });
