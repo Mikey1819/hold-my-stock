@@ -14,6 +14,12 @@ function AppShell() {
   const { resolvedScheme, palette: colors } = useSettings();
   const isDark = resolvedScheme === 'dark';
 
+  useEffect(() => {
+    if (Platform.OS === 'web' && typeof document !== 'undefined') {
+      document.documentElement.style.colorScheme = resolvedScheme;
+    }
+  }, [resolvedScheme]);
+
   const navTheme = {
     ...(isDark ? DarkTheme : DefaultTheme),
     colors: {

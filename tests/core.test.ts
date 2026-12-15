@@ -2,6 +2,10 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import {
+  ACCENT_SWATCHES,
+  buildPalette,
+} from '../src/constants/theme.ts';
+import {
   buildUnifiedEventsForTrades,
   parseNasdaqDividends,
   parseNasdaqEarnings,
@@ -723,4 +727,75 @@ test('offline intel cache preserves cached Radar events/news on empty refresh an
   });
   assert.equal(offlineBadge.tone, 'offline');
   assert.match(offlineBadge.label, /Offline cache · 15m ago/);
+});
+
+function hexToRelativeLuminance(hex: string): number {
+  const clean = hex.replace('#', '');
+  const r = parseInt(clean.slice(0, 2), 16) / 255;
+  const g = parseInt(clean.slice(2, 4), 16) / 255;
+  const b = parseInt(clean.slice(4, 6), 16) / 255;
+  const lin = (c: number) => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
+  return 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b);
+}
+
+function contrastRatio(fg: string, bg: string): number {
+  const l1 = hexToRelativeLuminance(fg);
+  const l2 = hexToRelativeLuminance(bg);
+  return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+}
+
+test('all themes (light, dark, oled) and all 6 accent palettes meet WCAG AA 4.5:1 contrast', () => {
+  const modes: { scheme: 'light' | 'dark'; oled: boolean; name: string }[] = [
+    { scheme: 'light', oled: false, name: 'light' },
+    { scheme: 'dark', oled: false, name: 'dark' },
+    { scheme: 'dark', oled: true, name: 'oled' },
+  ];
+
+  for (const mode of modes) {
+    for (const swatch of ACCENT_SWATCHES) {
+      const p = buildPalette(mode.scheme, swatch.id, mode.oled);
+      const label = `${mode.name}/${swatch.id}`;
+
+      assert.ok(
+        contrastRatio(p.text, p.surface) >= 7.0,
+        `${label} text/surface contrast too low`
+      );
+      assert.ok(
+        contrastRatio(p.textSecondary, p.surface) >= 4.5,
+        `${label} textSecondary/surface contrast too low`
+      );
+      assert.ok(
+        contrastRatio(p.textMuted, p.surface) >= 4.5,
+        `${label} textMuted/surface contrast too low`
+      );
+      assert.ok(
+        contrastRatio(p.accent, p.surface) >= 4.5,
+        `${label} accent/surface contrast too low`
+      );
+      assert.ok(
+        contrastRatio(p.accentText, p.accent) >= 4.5,
+        `${label} accentText/accent contrast too low`
+      );
+      assert.ok(
+        contrastRatio(p.profit, p.profitBg) >= 4.5,
+        `${label} profit/profitBg contrast too low`
+      );
+      assert.ok(
+        contrastRatio(p.loss, p.lossBg) >= 4.5,
+        `${label} loss/lossBg contrast too low`
+      );
+      assert.ok(
+        contrastRatio(p.warning, p.warningBg) >= 4.5,
+        `${label} warning/warningBg contrast too low`
+      );
+      assert.ok(
+        contrastRatio(p.earnings, p.earningsBg) >= 4.5,
+        `${label} earnings/earningsBg contrast too low`
+      );
+      assert.ok(
+        contrastRatio(p.dividend, p.dividendBg) >= 4.5,
+        `${label} dividend/dividendBg contrast too low`
+      );
+    }
+  }
 });

@@ -640,9 +640,11 @@ const styles = StyleSheet.create({
   summaryValue: {
     fontSize: 22,
     fontWeight: '800',
+    fontVariant: ['tabular-nums'],
   },
   summarySub: {
     fontSize: 12,
+    fontVariant: ['tabular-nums'],
   },
   searchRow: {
     flexDirection: 'row',

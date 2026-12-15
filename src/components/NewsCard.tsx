@@ -4,6 +4,7 @@ import { Ionicons } from '@expo/vector-icons';
 import * as WebBrowser from 'expo-web-browser';
 
 import { usePalette } from '@/hooks/use-palette';
+import { useSettings } from '@/hooks/use-settings';
 import type { StockNewsItem } from '@/types/trade';
 import { formatRelativeTime } from '@/utils/format';
 
@@ -14,6 +15,7 @@ interface NewsCardProps {
 
 export function NewsCard({ item, showTicker = true }: NewsCardProps) {
   const c = usePalette();
+  const { fontScale } = useSettings();
 
   const openArticle = async () => {
     try {
@@ -43,17 +45,38 @@ export function NewsCard({ item, showTicker = true }: NewsCardProps) {
               </Text>
             </View>
           )}
-          <Text style={[styles.metaText, { color: c.textSecondary }]}>
+          <Text
+            numberOfLines={1}
+            style={[styles.metaText, { color: c.textSecondary }]}>
             {item.publisher} · {formatRelativeTime(item.publishedAt)}
           </Text>
         </View>
         <Ionicons name="open-outline" size={14} color={c.textMuted} />
       </View>
 
-      <Text style={[styles.title, { color: c.text }]}>{item.title}</Text>
+      <Text
+        style={[
+          styles.title,
+          {
+            color: c.text,
+            fontSize: Math.round(15 * fontScale),
+            lineHeight: Math.round(20 * fontScale),
+          },
+        ]}>
+        {item.title}
+      </Text>
 
       {item.summary ? (
-        <Text numberOfLines={2} style={[styles.summary, { color: c.textSecondary }]}>
+        <Text
+          numberOfLines={2}
+          style={[
+            styles.summary,
+            {
+              color: c.textSecondary,
+              fontSize: Math.round(13 * fontScale),
+              lineHeight: Math.round(18 * fontScale),
+            },
+          ]}>
           {item.summary}
         </Text>
       ) : null}
@@ -91,6 +114,7 @@ const styles = StyleSheet.create({
   },
   metaText: {
     fontSize: 12,
+    flexShrink: 1,
   },
   title: {
     fontSize: 15,

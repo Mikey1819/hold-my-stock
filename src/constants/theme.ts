@@ -1,5 +1,3 @@
-import { Platform } from 'react-native';
-
 import type { AccentId } from '../types/settings';
 
 export interface AccentSwatch {
@@ -55,8 +53,8 @@ export const Palette = {
     surfaceAlt: '#ECEFF3',
     border: '#DFE4EA',
     text: '#0F172A',
-    textSecondary: '#526072',
-    textMuted: '#7E8C9E',
+    textSecondary: '#475569',
+    textMuted: '#5B6B7F',
     accent: '#0F766E',
     accentSoft: '#CCFBF1',
     accentText: '#FFFFFF',
@@ -79,20 +77,20 @@ export const Palette = {
     border: '#263445',
     text: '#F1F5F9',
     textSecondary: '#94A3B8',
-    textMuted: '#64748B',
+    textMuted: '#8B9BB4',
     accent: '#2DD4BF',
     accentSoft: '#134E4A',
     accentText: '#042F2E',
     profit: '#4ADE80',
-    profitBg: '#14532D',
-    loss: '#F87171',
-    lossBg: '#7F1D1D',
+    profitBg: '#052E16',
+    loss: '#FCA5A5',
+    lossBg: '#450A0A',
     warning: '#FBBF24',
-    warningBg: '#78350F',
+    warningBg: '#451A03',
     earnings: '#C4B5FD',
-    earningsBg: '#4C1D95',
+    earningsBg: '#2E1065',
     dividend: '#7DD3FC',
-    dividendBg: '#0C4A6E',
+    dividendBg: '#082F49',
     tabBar: '#101820',
   },
 } as const;
@@ -165,18 +163,3 @@ export const Colors = {
     textSecondary: Palette.dark.textSecondary,
   },
 } as const;
-
-export const Fonts = Platform.select({
-  ios: {
-    sans: 'system-ui',
-    mono: 'ui-monospace',
-  },
-  default: {
-    sans: 'normal',
-    mono: 'monospace',
-  },
-  web: {
-    sans: 'system-ui, -apple-system, sans-serif',
-    mono: 'ui-monospace, SFMono-Regular, monospace',
-  },
-});

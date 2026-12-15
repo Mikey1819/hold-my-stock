@@ -3,6 +3,7 @@ import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 
 import { usePalette } from '@/hooks/use-palette';
+import { useSettings } from '@/hooks/use-settings';
 import type { StockEvent } from '@/types/trade';
 
 interface EventCardProps {
@@ -14,6 +15,7 @@ interface EventCardProps {
 
 export function EventCard({ event, onPress, onRemind, reminded }: EventCardProps) {
   const c = usePalette();
+  const { fontScale } = useSettings();
 
   const badge =
     event.kind === 'earnings'
@@ -52,10 +54,24 @@ export function EventCard({ event, onPress, onRemind, reminded }: EventCardProps
         </Text>
       </View>
 
-      <Text style={[styles.title, { color: c.text }]}>{event.title}</Text>
+      <Text
+        style={[
+          styles.title,
+          { color: c.text, fontSize: Math.round(15 * fontScale) },
+        ]}>
+        {event.title}
+      </Text>
 
       {event.subtitle ? (
-        <Text style={[styles.subtitle, { color: c.textSecondary }]}>
+        <Text
+          style={[
+            styles.subtitle,
+            {
+              color: c.textSecondary,
+              fontSize: Math.round(13 * fontScale),
+              lineHeight: Math.round(18 * fontScale),
+            },
+          ]}>
           {event.subtitle}
         </Text>
       ) : null}
@@ -139,6 +155,7 @@ const styles = StyleSheet.create({
   },
   topRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     justifyContent: 'space-between',
     alignItems: 'center',
     gap: 8,
@@ -169,6 +186,7 @@ const styles = StyleSheet.create({
   },
   bottomRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     justifyContent: 'space-between',
     alignItems: 'center',
     marginTop: 2,

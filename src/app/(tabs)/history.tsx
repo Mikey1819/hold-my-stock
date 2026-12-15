@@ -486,8 +486,10 @@ const styles = StyleSheet.create({
   },
   cardTitleRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     justifyContent: 'space-between',
     alignItems: 'center',
+    gap: 6,
   },
   sectionLabel: {
     fontSize: 11,
@@ -506,9 +508,10 @@ const styles = StyleSheet.create({
   },
   tagRowTop: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     justifyContent: 'space-between',
     alignItems: 'center',
-    gap: 8,
+    gap: 6,
   },
   tagName: {
     fontSize: 13,

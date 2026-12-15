@@ -1813,6 +1813,7 @@ const styles = StyleSheet.create({
   priceBig: {
     fontSize: 22,
     fontWeight: '800',
+    fontVariant: ['tabular-nums'],
   },
   pnlPill: {
     marginTop: 4,
@@ -1823,6 +1824,7 @@ const styles = StyleSheet.create({
   pnlPillText: {
     fontSize: 12,
     fontWeight: '800',
+    fontVariant: ['tabular-nums'],
   },
   grid: {
     flexDirection: 'row',
@@ -1843,6 +1845,7 @@ const styles = StyleSheet.create({
   metaVal: {
     fontSize: 14,
     fontWeight: '700',
+    fontVariant: ['tabular-nums'],
   },
   metaSub: {
     fontSize: 12,
@@ -1876,8 +1879,10 @@ const styles = StyleSheet.create({
   },
   cardHeader: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     justifyContent: 'space-between',
     alignItems: 'center',
+    gap: 8,
   },
   sectionLabel: {
     fontSize: 11,
@@ -1953,7 +1958,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     gap: 6,
-    paddingHorizontal: 16,
+    paddingHorizontal: 12,
     paddingVertical: 14,
     borderRadius: 14,
     borderWidth: 1,
