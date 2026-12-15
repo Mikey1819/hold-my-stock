@@ -19,6 +19,10 @@ import {
   tradesToCsv,
 } from '../src/utils/backup.ts';
 import {
+  computeHistoryAnalytics,
+  getExitAdherence,
+} from '../src/utils/analytics.ts';
+import {
   chooseDefaultChartRange,
   computeChartGeometry,
   computeHoldProgress,
@@ -384,4 +388,63 @@ test('chartSeries computes buy pin, target line, sell pin, and hold progress acc
   assert.equal(hp.totalDays, 100);
   assert.equal(hp.isOverdue, false);
   assert.ok(Math.abs(hp.ratio - 0.2) < 0.01);
+});
+
+test('history analytics calculates tag win rates, target hits, and exit timing adherence', () => {
+  const now = Date.UTC(2026, 11, 16, 0, 0, 0);
+  const base: Trade = {
+    id: 'c1',
+    symbol: 'MSFT',
+    companyName: 'Microsoft',
+    buyAt: now - 100 * DAY_MS,
+    buyPrice: 400,
+    marketPriceAtBuy: 400,
+    priceSource: 'auto_daily',
+    shares: 5,
+    buyReason: 'Cloud growth',
+    thesisTags: ['Earnings Play', 'Long-Term Compounder'],
+    estimatedSellAt: now - 10 * DAY_MS,
+    estimatedSellLabel: '3 months',
+    targetSellPrice: 450,
+    exitCondition: null,
+    reminderEnabled: false,
+    reminderId: null,
+    status: 'closed',
+    sellAt: now - 8 * DAY_MS, // within 7d -> on_plan
+    sellPrice: 460, // +15%, hit target
+    sellReflection: 'Solid beat',
+    createdAt: now - 100 * DAY_MS,
+    updatedAt: now - 8 * DAY_MS,
+  };
+  const loser: Trade = {
+    ...base,
+    id: 'c2',
+    symbol: 'TSLA',
+    buyPrice: 250,
+    shares: 4,
+    thesisTags: ['Swing Trade'],
+    estimatedSellAt: now - 5 * DAY_MS,
+    targetSellPrice: 300,
+    sellAt: now - 35 * DAY_MS, // 30d early
+    sellPrice: 225, // -10%
+  };
+
+  assert.equal(getExitAdherence(base)?.bucket, 'on_plan');
+  assert.equal(getExitAdherence(loser)?.bucket, 'early');
+
+  const stats = computeHistoryAnalytics([base, loser]);
+  assert.equal(stats.count, 2);
+  assert.equal(stats.wins, 1);
+  assert.equal(stats.losses, 1);
+  assert.equal(stats.winRate, 50);
+  assert.equal(stats.avgReturnPct, 2.5);
+  assert.equal(stats.totalDollarPnl, 200); // +300 - 100
+  assert.equal(stats.targetsSet, 2);
+  assert.equal(stats.targetsHit, 1);
+  assert.equal(stats.adherence.onPlan, 1);
+  assert.equal(stats.adherence.early, 1);
+  assert.equal(stats.bestTrade?.symbol, 'MSFT');
+  assert.equal(stats.worstTrade?.symbol, 'TSLA');
+  assert.equal(stats.tagStats[0].winRate, 100);
+  assert.equal(stats.tagStats[stats.tagStats.length - 1].tag, 'Swing Trade');
 });

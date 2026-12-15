@@ -57,6 +57,7 @@ interface TradesContextValue {
     mode: 'merge' | 'replace'
   ) => Promise<{ addedTrades: number; updatedTrades: number; addedNotes: number }>;
   seedSamplePortfolio: () => Promise<void>;
+  seedSampleClosedTrades: () => Promise<void>;
 }
 
 const TradesContext = createContext<TradesContextValue | null>(null);
@@ -291,6 +292,60 @@ export function TradesProvider({ children }: { children: React.ReactNode }) {
     });
   }, [addTrade]);
 
+  const seedSampleClosedTrades = useCallback(async () => {
+    const now = Date.now();
+    const DAY = 24 * 60 * 60 * 1000;
+
+    const msft = await createTrade({
+      symbol: 'MSFT',
+      companyName: 'Microsoft Corporation',
+      buyAt: now - 105 * DAY,
+      buyPrice: 412.0,
+      marketPriceAtBuy: 412.0,
+      priceSource: 'auto_daily',
+      shares: 4,
+      buyReason:
+        'Azure AI backlog accelerating and enterprise Copilot renewals steady; bought on macro pullback for a 3-month hold.',
+      thesisTags: ['Long-Term Compounder', 'Earnings Play'],
+      estimatedSellAt: now - 14 * DAY,
+      estimatedSellLabel: '3 months',
+      targetSellPrice: 465.0,
+      exitCondition: 'Exit if Azure growth decelerates below 28%.',
+      reminderEnabled: false,
+    });
+    const closedMsft = await closeTrade(msft.id, {
+      sellAt: now - 12 * DAY,
+      sellPrice: 470.5,
+      sellReflection: 'Thesis played out cleanly — hit target right on schedule after earnings beat.',
+    });
+
+    const tsla = await createTrade({
+      symbol: 'TSLA',
+      companyName: 'Tesla, Inc.',
+      buyAt: now - 75 * DAY,
+      buyPrice: 268.0,
+      marketPriceAtBuy: 268.0,
+      priceSource: 'auto_daily',
+      shares: 5,
+      buyReason:
+        'Short-term delivery bounce swing trade ahead of quarterly delivery numbers.',
+      thesisTags: ['Swing Trade', 'Dip Buy'],
+      estimatedSellAt: now - 15 * DAY,
+      estimatedSellLabel: '2 months',
+      targetSellPrice: 305.0,
+      exitCondition: 'Stop out if margin guidance disappoints.',
+      reminderEnabled: false,
+    });
+    const closedTsla = await closeTrade(tsla.id, {
+      sellAt: now - 42 * DAY,
+      sellPrice: 251.2,
+      sellReflection: 'Exited early when delivery momentum weakened — saved deeper drawdown.',
+    });
+
+    const newlyClosed = [closedMsft, closedTsla].filter((t): t is Trade => t !== null);
+    setTrades((prev) => [...newlyClosed, ...prev]);
+  }, []);
+
   const openTrades = trades
     .filter((t) => t.status === 'open')
     .sort((a, b) => a.estimatedSellAt - b.estimatedSellAt);
@@ -320,6 +375,7 @@ export function TradesProvider({ children }: { children: React.ReactNode }) {
         clearLastDelete,
         importBackup,
         seedSamplePortfolio,
+        seedSampleClosedTrades,
       }}>
       {children}
     </TradesContext.Provider>

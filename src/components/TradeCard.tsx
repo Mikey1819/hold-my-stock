@@ -5,6 +5,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { usePalette } from '@/hooks/use-palette';
 import { useSettings } from '@/hooks/use-settings';
 import type { QuoteSnapshot, Trade } from '@/types/trade';
+import { getExitAdherence } from '@/utils/analytics';
 import {
   formatCurrency,
   formatDateShort,
@@ -35,6 +36,7 @@ export function TradeCard({ trade, quote, onPress }: TradeCardProps) {
   const pnlBg = isUp ? c.profitBg : c.lossBg;
 
   const countdown = !isClosed ? getSellCountdown(trade.estimatedSellAt) : null;
+  const exitAdherence = isClosed ? getExitAdherence(trade) : null;
   const daysHeld = getDaysHeld(trade.buyAt, isClosed ? trade.sellAt ?? Date.now() : Date.now());
 
   const targetProgress =
@@ -235,15 +237,54 @@ export function TradeCard({ trade, quote, onPress }: TradeCardProps) {
             </View>
           </>
         ) : (
-          <>
-            <Text style={[styles.closedMeta, { color: c.textSecondary }]}>
-              Sold {trade.sellAt ? formatDateShort(trade.sellAt) : ''} · Planned{' '}
-              {formatDateShort(trade.estimatedSellAt)}
-            </Text>
-            <Text style={[styles.daysHeld, { color: c.textMuted }]}>
-              Held {daysHeld}d
-            </Text>
-          </>
+          <View style={styles.closedFooter}>
+            <View style={styles.closedTopRow}>
+              <Text style={[styles.closedMeta, { color: c.textSecondary }]}>
+                Sold {trade.sellAt ? formatDateShort(trade.sellAt) : ''}
+              </Text>
+              <View style={styles.footerRight}>
+                {exitAdherence && (
+                  <View
+                    style={[
+                      styles.adherencePill,
+                      {
+                        backgroundColor:
+                          exitAdherence.bucket === 'on_plan'
+                            ? c.profitBg
+                            : exitAdherence.bucket === 'early'
+                              ? c.accentSoft
+                              : c.warningBg,
+                      },
+                    ]}>
+                    <Text
+                      style={[
+                        styles.adherenceText,
+                        {
+                          color:
+                            exitAdherence.bucket === 'on_plan'
+                              ? c.profit
+                              : exitAdherence.bucket === 'early'
+                                ? c.accent
+                                : c.warning,
+                        },
+                      ]}>
+                      {exitAdherence.label}
+                    </Text>
+                  </View>
+                )}
+                <Text style={[styles.daysHeld, { color: c.textMuted }]}>
+                  Held {daysHeld}d
+                </Text>
+              </View>
+            </View>
+            {trade.sellReflection ? (
+              <Text
+                numberOfLines={1}
+                style={[styles.reflectionLine, { color: c.textSecondary }]}>
+                “{trade.sellReflection}”
+              </Text>
+            ) : null}
+          </View>
         )}
       </View>
     </Pressable>
@@ -379,7 +420,30 @@ const styles = StyleSheet.create({
   },
   closedMeta: {
     fontSize: 12,
+  },
+  closedFooter: {
     flex: 1,
+    gap: 5,
+  },
+  closedTopRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    gap: 8,
+  },
+  adherencePill: {
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+    borderRadius: 6,
+    marginRight: 6,
+  },
+  adherenceText: {
+    fontSize: 11,
+    fontWeight: '700',
+  },
+  reflectionLine: {
+    fontSize: 12,
+    fontStyle: 'italic',
   },
   targetWrap: {
     gap: 5,
