@@ -4,12 +4,14 @@ import { useColorScheme } from 'react-native';
 import { type AppColors, buildPalette } from '@/constants/theme';
 import { loadUserSettings, saveUserSettings } from '@/db/settingsRepo';
 import {
+  DEFAULT_QUICK_TICKERS,
   DEFAULT_USER_SETTINGS,
   normalizeUserSettings,
   TEXT_SCALE_FACTORS,
   type UserSettings,
 } from '@/types/settings';
 import { DEFAULT_THESIS_TAGS } from '@/types/trade';
+import { normalizeUsTicker } from '@/utils/pricing';
 
 interface SettingsContextValue {
   settings: UserSettings;
@@ -22,6 +24,9 @@ interface SettingsContextValue {
   addCustomTag: (tag: string) => Promise<boolean>;
   removeThesisTag: (tag: string) => Promise<void>;
   resetDefaultTags: () => Promise<void>;
+  addQuickTicker: (symbol: string) => Promise<boolean>;
+  removeQuickTicker: (symbol: string) => Promise<void>;
+  resetQuickTickers: () => Promise<void>;
   resetAllSettings: () => Promise<void>;
 }
 
@@ -98,10 +103,39 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
     await persist({ ...settings, thesisTags: [...DEFAULT_THESIS_TAGS] });
   }, [settings, persist]);
 
+  const addQuickTicker = useCallback(
+    async (rawSymbol: string): Promise<boolean> => {
+      const sym = normalizeUsTicker(rawSymbol);
+      if (!sym || !/^[A-Z]{1,6}(?:-[A-Z])?$/.test(sym)) return false;
+      if (settings.quickTickers.length >= 12) return false;
+      if (settings.quickTickers.includes(sym)) return false;
+      await persist({
+        ...settings,
+        quickTickers: [...settings.quickTickers, sym],
+      });
+      return true;
+    },
+    [settings, persist]
+  );
+
+  const removeQuickTicker = useCallback(
+    async (symbol: string) => {
+      const next = settings.quickTickers.filter((s) => s !== symbol);
+      if (next.length === 0) return;
+      await persist({ ...settings, quickTickers: next });
+    },
+    [settings, persist]
+  );
+
+  const resetQuickTickers = useCallback(async () => {
+    await persist({ ...settings, quickTickers: [...DEFAULT_QUICK_TICKERS] });
+  }, [settings, persist]);
+
   const resetAllSettings = useCallback(async () => {
     await persist({
       ...DEFAULT_USER_SETTINGS,
       thesisTags: [...DEFAULT_THESIS_TAGS],
+      quickTickers: [...DEFAULT_QUICK_TICKERS],
     });
   }, [persist]);
 
@@ -135,6 +169,9 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
         addCustomTag,
         removeThesisTag,
         resetDefaultTags,
+        addQuickTicker,
+        removeQuickTicker,
+        resetQuickTickers,
         resetAllSettings,
       }}>
       {children}

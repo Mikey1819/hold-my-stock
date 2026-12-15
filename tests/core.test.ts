@@ -902,3 +902,47 @@ test('backup parse & CSV export stress-test malformed fields, class shares, quot
   assert.ok(csv.includes('"Berkshire Hathaway, Inc."'));
   assert.ok(csv.includes('"Line 1: ""Value"" moat, cash pile\nLine 2: Hold 2+ years"'));
 });
+
+test('quick-pick tickers, default target upside % & signing plugin Gradle regex stay accurate', () => {
+  const s = normalizeUserSettings({
+    quickTickers: [' $aapl ', 'BRK.B', 'brk/b', 'TSM', 'BAD TICKER!!', 'QQQ'],
+    defaultTargetUpsidePct: 20,
+  });
+  assert.deepEqual(s.quickTickers, ['AAPL', 'BRK-B', 'TSM', 'QQQ']);
+  assert.equal(s.defaultTargetUpsidePct, 20);
+
+  // Invalid upside falls back safely to null (Manual)
+  const fallback = normalizeUserSettings({ defaultTargetUpsidePct: 999 });
+  assert.equal(fallback.defaultTargetUpsidePct, null);
+
+  // Backup round-trip preserves quickTickers & defaultTargetUpsidePct
+  const serialized = serializeBackup([], [], Date.now(), s);
+  const parsed = parseBackupPayload(serialized);
+  assert.deepEqual(parsed.settings?.quickTickers, ['AAPL', 'BRK-B', 'TSM', 'QQQ']);
+  assert.equal(parsed.settings?.defaultTargetUpsidePct, 20);
+
+  // Regression check: buildTypes.release regex patches release signingConfig without touching debug
+  const sampleGradle = `    signingConfigs {
+        debug {
+            storeFile file(holdMyStockKeystore)
+        }
+        release {
+            storeFile file(holdMyStockKeystore)
+        }
+    }
+    buildTypes {
+        debug {
+            signingConfig signingConfigs.debug
+        }
+        release {
+            // comment
+            signingConfig signingConfigs.debug
+        }
+    }`;
+  const patched = sampleGradle.replace(
+    /(buildTypes\s*\{[\s\S]*?release\s*\{[\s\S]*?)signingConfig\s+signingConfigs\.debug/,
+    '$1signingConfig signingConfigs.release'
+  );
+  assert.match(patched, /debug \{\s+signingConfig signingConfigs\.debug/);
+  assert.match(patched, /release \{\s+\/\/ comment\s+signingConfig signingConfigs\.release/);
+});

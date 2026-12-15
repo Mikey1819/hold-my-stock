@@ -40,9 +40,9 @@ function withConsistentSigning(config) {
       contents = contents.replace(signingConfigsRegex, replacementSigningConfigs);
     }
 
-    // Ensure release buildType signs with signingConfigs.release
+    // Ensure buildTypes.release signs with signingConfigs.release (without touching buildTypes.debug)
     contents = contents.replace(
-      /(release\s*\{[\s\S]*?)signingConfig\s+signingConfigs\.debug/,
+      /(buildTypes\s*\{[\s\S]*?release\s*\{[\s\S]*?)signingConfig\s+signingConfigs\.debug/,
       '$1signingConfig signingConfigs.release'
     );
 

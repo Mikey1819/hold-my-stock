@@ -19,7 +19,7 @@ import { DateTimeField } from '@/components/DateTimeField';
 import { usePalette } from '@/hooks/use-palette';
 import { useSettings } from '@/hooks/use-settings';
 import { useTrades } from '@/hooks/use-trades';
-import { fetchPriceAtTimestamp, searchUsStocks } from '@/services/marketData';
+import { fetchPriceAtTimestamp, fetchQuote, searchUsStocks } from '@/services/marketData';
 import { fetchStockUpcomingEvents } from '@/services/newsAndEvents';
 import {
   type HistoricalPriceLookup,
@@ -29,16 +29,22 @@ import {
   type StockSearchResult,
 } from '@/types/trade';
 import { formatCurrency, formatDateShort, formatPercent } from '@/utils/format';
-import { addMonths, normalizeUsTicker, parseNumericInput } from '@/utils/pricing';
+import { addMonths, normalizeUsTicker, parseNumericInput, roundPrice } from '@/utils/pricing';
 
-const POPULAR_TICKERS: StockSearchResult[] = [
-  { symbol: 'AAPL', name: 'Apple Inc.', exchange: 'NASDAQ', type: 'EQUITY' },
-  { symbol: 'NVDA', name: 'NVIDIA Corporation', exchange: 'NASDAQ', type: 'EQUITY' },
-  { symbol: 'MSFT', name: 'Microsoft Corporation', exchange: 'NASDAQ', type: 'EQUITY' },
-  { symbol: 'AMZN', name: 'Amazon.com, Inc.', exchange: 'NASDAQ', type: 'EQUITY' },
-  { symbol: 'TSLA', name: 'Tesla, Inc.', exchange: 'NASDAQ', type: 'EQUITY' },
-  { symbol: 'SPY', name: 'SPDR S&P 500 ETF Trust', exchange: 'NYSEArca', type: 'ETF' },
-];
+const KNOWN_TICKER_META: Record<string, StockSearchResult> = {
+  AAPL: { symbol: 'AAPL', name: 'Apple Inc.', exchange: 'NASDAQ', type: 'EQUITY' },
+  NVDA: { symbol: 'NVDA', name: 'NVIDIA Corporation', exchange: 'NASDAQ', type: 'EQUITY' },
+  MSFT: { symbol: 'MSFT', name: 'Microsoft Corporation', exchange: 'NASDAQ', type: 'EQUITY' },
+  AMZN: { symbol: 'AMZN', name: 'Amazon.com, Inc.', exchange: 'NASDAQ', type: 'EQUITY' },
+  TSLA: { symbol: 'TSLA', name: 'Tesla, Inc.', exchange: 'NASDAQ', type: 'EQUITY' },
+  SPY: { symbol: 'SPY', name: 'SPDR S&P 500 ETF Trust', exchange: 'NYSEArca', type: 'ETF' },
+  QQQ: { symbol: 'QQQ', name: 'Invesco QQQ Trust', exchange: 'NASDAQ', type: 'ETF' },
+  VOO: { symbol: 'VOO', name: 'Vanguard S&P 500 ETF', exchange: 'NYSEArca', type: 'ETF' },
+  'BRK-B': { symbol: 'BRK-B', name: 'Berkshire Hathaway Inc.', exchange: 'NYSE', type: 'EQUITY' },
+  TSM: { symbol: 'TSM', name: 'Taiwan Semiconductor Manufacturing', exchange: 'NYSE', type: 'EQUITY' },
+  GOOGL: { symbol: 'GOOGL', name: 'Alphabet Inc.', exchange: 'NASDAQ', type: 'EQUITY' },
+  META: { symbol: 'META', name: 'Meta Platforms, Inc.', exchange: 'NASDAQ', type: 'EQUITY' },
+};
 
 export default function LogBuyScreen() {
   const c = usePalette();
@@ -93,6 +99,7 @@ export default function LogBuyScreen() {
   const [activePreset, setActivePreset] = useState<string | null>(defaultPresetObj.label);
   const [sellLabel, setSellLabel] = useState<string>(defaultPresetObj.fullLabel);
   const [targetPriceText, setTargetPriceText] = useState('');
+  const [manualTargetOverride, setManualTargetOverride] = useState(false);
   const [exitCondition, setExitCondition] = useState('');
   const [reminderEnabled, setReminderEnabled] = useState(
     settings.defaultReminderEnabled
@@ -132,33 +139,57 @@ export default function LogBuyScreen() {
   }, [query, selectedStock]);
 
   // Core price <-> timestamp lookup
-  const runPriceLookup = useCallback(async (symbol: string, timestampMs: number) => {
-    const seq = ++lookupSeqRef.current;
-    setPriceLoading(true);
-    setPriceError(null);
-    try {
-      const result = await fetchPriceAtTimestamp(symbol, timestampMs);
-      if (seq !== lookupSeqRef.current) return;
-      setPriceLookup(result);
-      setBuyPriceText(result.price.toFixed(2));
-      setManualPriceOverride(false);
-    } catch {
-      if (seq !== lookupSeqRef.current) return;
-      setPriceError('Could not fetch price for this time — enter your fill price manually.');
-    } finally {
-      if (seq === lookupSeqRef.current) {
-        setPriceLoading(false);
+  const runPriceLookup = useCallback(
+    async (symbol: string, timestampMs: number, allowAutoTarget = false) => {
+      const seq = ++lookupSeqRef.current;
+      setPriceLoading(true);
+      setPriceError(null);
+      try {
+        const result = await fetchPriceAtTimestamp(symbol, timestampMs);
+        if (seq !== lookupSeqRef.current) return;
+        setPriceLookup(result);
+        setBuyPriceText(result.price.toFixed(2));
+        setManualPriceOverride(false);
+        if (allowAutoTarget && settings.defaultTargetUpsidePct !== null) {
+          const suggested = roundPrice(
+            result.price * (1 + settings.defaultTargetUpsidePct / 100)
+          );
+          setTargetPriceText(suggested.toFixed(2));
+          setManualTargetOverride(false);
+        }
+      } catch {
+        if (seq !== lookupSeqRef.current) return;
+        setPriceError('Could not fetch price for this time — enter your fill price manually.');
+      } finally {
+        if (seq === lookupSeqRef.current) {
+          setPriceLoading(false);
+        }
       }
-    }
-  }, []);
+    },
+    [settings.defaultTargetUpsidePct]
+  );
 
   const handleSelectStock = (stock: StockSearchResult) => {
     setSelectedStock(stock);
     setQuery(stock.symbol);
     setSearchResults([]);
     setManualPriceOverride(false);
+    setManualTargetOverride(false);
     setUpcomingPreview(null);
-    void runPriceLookup(stock.symbol, buyAt);
+    void runPriceLookup(stock.symbol, buyAt, true);
+    if (stock.name === stock.symbol) {
+      void fetchQuote(stock.symbol, false)
+        .then((q) => {
+          if (q.companyName) {
+            setSelectedStock((prev) =>
+              prev && prev.symbol === stock.symbol
+                ? { ...prev, name: q.companyName! }
+                : prev
+            );
+          }
+        })
+        .catch(() => {});
+    }
     void fetchStockUpcomingEvents(stock.symbol, false)
       .then((evs) => setUpcomingPreview(evs[0] ?? null))
       .catch(() => {});
@@ -168,7 +199,7 @@ export default function LogBuyScreen() {
     const clamped = Math.min(nextMs, Date.now());
     setBuyAt(clamped);
     if (selectedStock && !manualPriceOverride) {
-      void runPriceLookup(selectedStock.symbol, clamped);
+      void runPriceLookup(selectedStock.symbol, clamped, !manualTargetOverride);
     }
   };
 
@@ -222,6 +253,7 @@ export default function LogBuyScreen() {
     setActivePreset(defaultPresetObj.label);
     setSellLabel(defaultPresetObj.fullLabel);
     setTargetPriceText('');
+    setManualTargetOverride(false);
     setExitCondition('');
     setReminderEnabled(settings.defaultReminderEnabled);
   };
@@ -507,21 +539,29 @@ export default function LogBuyScreen() {
                 </View>
               )}
 
-              {/* Quick popular tickers */}
+              {/* Personalized quick-pick tickers */}
               <View style={styles.quickRow}>
-                {POPULAR_TICKERS.map((stk) => (
-                  <Pressable
-                    key={stk.symbol}
-                    onPress={() => handleSelectStock(stk)}
-                    style={[
-                      styles.quickChip,
-                      { backgroundColor: c.surfaceAlt, borderColor: c.border },
-                    ]}>
-                    <Text style={[styles.quickChipText, { color: c.text }]}>
-                      {stk.symbol}
-                    </Text>
-                  </Pressable>
-                ))}
+                {settings.quickTickers.map((sym) => {
+                  const stockObj: StockSearchResult = KNOWN_TICKER_META[sym] ?? {
+                    symbol: sym,
+                    name: sym,
+                    exchange: 'US',
+                    type: 'EQUITY',
+                  };
+                  return (
+                    <Pressable
+                      key={sym}
+                      onPress={() => handleSelectStock(stockObj)}
+                      style={[
+                        styles.quickChip,
+                        { backgroundColor: c.surfaceAlt, borderColor: c.border },
+                      ]}>
+                      <Text style={[styles.quickChipText, { color: c.text }]}>
+                        {sym}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
               </View>
             </>
           )}
@@ -830,7 +870,10 @@ export default function LogBuyScreen() {
                 </Text>
                 <TextInput
                   value={targetPriceText}
-                  onChangeText={setTargetPriceText}
+                  onChangeText={(val) => {
+                    setTargetPriceText(val);
+                    setManualTargetOverride(val.trim().length > 0);
+                  }}
                   placeholder="Optional"
                   placeholderTextColor={c.textMuted}
                   keyboardType="decimal-pad"

@@ -42,6 +42,8 @@ import {
   REMINDER_LEAD_OPTIONS,
   type ReminderLeadDays,
   type SellHorizonMonths,
+  TARGET_UPSIDE_OPTIONS,
+  type TargetUpsidePreset,
   type TextSizePreference,
   type ThemePreference,
 } from '@/types/settings';
@@ -59,6 +61,9 @@ export default function SettingsScreen() {
     addCustomTag,
     removeThesisTag,
     resetDefaultTags,
+    addQuickTicker,
+    removeQuickTicker,
+    resetQuickTickers,
     resetAllSettings,
   } = useSettings();
   const { trades, importBackup, resyncAllReminders } = useTrades();
@@ -75,6 +80,7 @@ export default function SettingsScreen() {
 
   const [displayNameDraft, setDisplayNameDraft] = useState(settings.displayName);
   const [newTagText, setNewTagText] = useState('');
+  const [newTickerText, setNewTickerText] = useState('');
 
   const [pasteModalOpen, setPasteModalOpen] = useState(false);
   const [pastedJson, setPastedJson] = useState('');
@@ -106,6 +112,18 @@ export default function SettingsScreen() {
       setNewTagText('');
     } else if (newTagText.trim()) {
       notify('Tag Already Exists', 'That tag is already in your list (or exceeds 32 chars).');
+    }
+  };
+
+  const handleAddQuickTicker = async () => {
+    const ok = await addQuickTicker(newTickerText);
+    if (ok) {
+      setNewTickerText('');
+    } else if (newTickerText.trim()) {
+      notify(
+        'Cannot Add Ticker',
+        'Enter a valid US ticker (e.g. BRK-B, TSM, QQQ) that is not already in your list (max 12).'
+      );
     }
   };
 
@@ -525,6 +543,41 @@ export default function SettingsScreen() {
 
         <View style={{ gap: 6 }}>
           <Text style={[styles.fieldLabel, { color: c.textSecondary }]}>
+            Default Target Price Upside
+          </Text>
+          <View style={styles.segmentRow}>
+            {TARGET_UPSIDE_OPTIONS.map((opt) => {
+              const active = settings.defaultTargetUpsidePct === opt.pct;
+              return (
+                <Pressable
+                  key={opt.label}
+                  onPress={() =>
+                    void updateSettings({
+                      defaultTargetUpsidePct: opt.pct as TargetUpsidePreset,
+                    })
+                  }
+                  style={[
+                    styles.segmentBtn,
+                    {
+                      backgroundColor: active ? c.accent : c.surfaceAlt,
+                      borderColor: active ? c.accent : c.border,
+                    },
+                  ]}>
+                  <Text
+                    style={[
+                      styles.segmentText,
+                      { color: active ? c.accentText : c.text },
+                    ]}>
+                    {opt.label}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </View>
+        </View>
+
+        <View style={{ gap: 6 }}>
+          <Text style={[styles.fieldLabel, { color: c.textSecondary }]}>
             Default Holdings Sort
           </Text>
           <View style={styles.segmentRow}>
@@ -786,6 +839,80 @@ export default function SettingsScreen() {
               {settings.thesisTags.length > 1 && (
                 <Pressable
                   onPress={() => void removeThesisTag(tag)}
+                  hitSlop={6}>
+                  <Ionicons name="close-circle" size={15} color={c.textMuted} />
+                </Pressable>
+              )}
+            </View>
+          ))}
+        </View>
+      </View>
+
+      {/* 3b. Custom Quick-Pick Tickers */}
+      <View
+        style={[
+          styles.card,
+          { backgroundColor: c.surface, borderColor: c.border },
+        ]}>
+        <View style={styles.rowHeaderSpace}>
+          <View style={styles.rowHeader}>
+            <Ionicons name="flash-outline" size={18} color={c.accent} />
+            <Text style={[styles.sectionTitle, { color: c.text }]}>
+              Quick-Pick Tickers ({settings.quickTickers.length})
+            </Text>
+          </View>
+          <Pressable onPress={() => void resetQuickTickers()}>
+            <Text style={{ color: c.accent, fontSize: 12, fontWeight: '700' }}>
+              Reset Defaults
+            </Text>
+          </Pressable>
+        </View>
+        <Text style={[styles.desc, { color: c.textSecondary }]}>
+          1-tap stock chips shown at the top of Log Buy (supports ETFs & class shares like BRK-B).
+        </Text>
+
+        <View style={styles.inlineRow}>
+          <TextInput
+            value={newTickerText}
+            onChangeText={setNewTickerText}
+            onSubmitEditing={() => void handleAddQuickTicker()}
+            autoCapitalize="characters"
+            autoCorrect={false}
+            placeholder="Add ticker (e.g. BRK.B, TSM, QQQ)"
+            placeholderTextColor={c.textMuted}
+            style={[
+              styles.textInput,
+              {
+                backgroundColor: c.surfaceAlt,
+                borderColor: c.border,
+                color: c.text,
+                flex: 1,
+              },
+            ]}
+          />
+          <Pressable
+            onPress={() => void handleAddQuickTicker()}
+            style={[styles.smallBtn, { backgroundColor: c.accent }]}>
+            <Text style={{ color: c.accentText, fontWeight: '800', fontSize: 13 }}>
+              + Add
+            </Text>
+          </Pressable>
+        </View>
+
+        <View style={styles.chipsWrap}>
+          {settings.quickTickers.map((sym) => (
+            <View
+              key={sym}
+              style={[
+                styles.tagManageChip,
+                { backgroundColor: c.surfaceAlt, borderColor: c.border },
+              ]}>
+              <Text style={[styles.choiceChipText, { color: c.text }]}>
+                {sym}
+              </Text>
+              {settings.quickTickers.length > 1 && (
+                <Pressable
+                  onPress={() => void removeQuickTicker(sym)}
                   hitSlop={6}>
                   <Ionicons name="close-circle" size={15} color={c.textMuted} />
                 </Pressable>

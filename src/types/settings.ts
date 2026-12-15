@@ -1,3 +1,4 @@
+import { normalizeUsTicker } from '../utils/pricing';
 import { DEFAULT_THESIS_TAGS } from './trade';
 
 export type ThemePreference = 'system' | 'dark' | 'oled' | 'light';
@@ -7,6 +8,24 @@ export type HoldingsSortMode = 'sell_date' | 'best_pnl' | 'newest';
 export type SellHorizonMonths = 1 | 3 | 6 | 12 | 24;
 export type ReminderLeadDays = 0 | 1 | 3 | 7;
 export type DueSoonWindowDays = 7 | 14 | 30;
+export type TargetUpsidePreset = null | 15 | 20 | 30 | 50;
+
+export const DEFAULT_QUICK_TICKERS: string[] = [
+  'AAPL',
+  'NVDA',
+  'MSFT',
+  'AMZN',
+  'TSLA',
+  'SPY',
+];
+
+export const TARGET_UPSIDE_OPTIONS: { pct: TargetUpsidePreset; label: string }[] = [
+  { pct: null, label: 'Manual' },
+  { pct: 15, label: '+15%' },
+  { pct: 20, label: '+20%' },
+  { pct: 30, label: '+30%' },
+  { pct: 50, label: '+50%' },
+];
 
 export interface UserSettings {
   theme: ThemePreference;
@@ -14,6 +33,7 @@ export interface UserSettings {
   textSize: TextSizePreference;
   hideAmounts: boolean;
   defaultSellHorizonMonths: SellHorizonMonths;
+  defaultTargetUpsidePct: TargetUpsidePreset;
   defaultReminderEnabled: boolean;
   reminderHour: number; // 0..23 local hour
   reminderLeadDays: ReminderLeadDays;
@@ -21,6 +41,7 @@ export interface UserSettings {
   showChartsOnDetail: boolean;
   defaultSort: HoldingsSortMode;
   thesisTags: string[];
+  quickTickers: string[];
   displayName: string;
 }
 
@@ -30,6 +51,7 @@ export const DEFAULT_USER_SETTINGS: UserSettings = {
   textSize: 'normal',
   hideAmounts: false,
   defaultSellHorizonMonths: 6,
+  defaultTargetUpsidePct: null,
   defaultReminderEnabled: true,
   reminderHour: 9,
   reminderLeadDays: 1,
@@ -37,6 +59,7 @@ export const DEFAULT_USER_SETTINGS: UserSettings = {
   showChartsOnDetail: true,
   defaultSort: 'sell_date',
   thesisTags: [...DEFAULT_THESIS_TAGS],
+  quickTickers: [...DEFAULT_QUICK_TICKERS],
   displayName: '',
 };
 
@@ -81,10 +104,16 @@ const VALID_SORTS = new Set<HoldingsSortMode>(['sell_date', 'best_pnl', 'newest'
 const VALID_HORIZONS = new Set<SellHorizonMonths>([1, 3, 6, 12, 24]);
 const VALID_LEAD_DAYS = new Set<ReminderLeadDays>([0, 1, 3, 7]);
 const VALID_DUE_SOON = new Set<DueSoonWindowDays>([7, 14, 30]);
+const VALID_TARGET_UPSIDE = new Set<number>([15, 20, 30, 50]);
+const TICKER_REGEX = /^[A-Z]{1,6}(?:-[A-Z])?$/;
 
 export function normalizeUserSettings(raw: unknown): UserSettings {
   if (!raw || typeof raw !== 'object') {
-    return { ...DEFAULT_USER_SETTINGS, thesisTags: [...DEFAULT_USER_SETTINGS.thesisTags] };
+    return {
+      ...DEFAULT_USER_SETTINGS,
+      thesisTags: [...DEFAULT_USER_SETTINGS.thesisTags],
+      quickTickers: [...DEFAULT_USER_SETTINGS.quickTickers],
+    };
   }
   const r = raw as Record<string, unknown>;
 
@@ -125,6 +154,12 @@ export function normalizeUserSettings(raw: unknown): UserSettings {
     ? rawDueSoon
     : DEFAULT_USER_SETTINGS.dueSoonWindowDays;
 
+  const rawUpside = r.defaultTargetUpsidePct;
+  const defaultTargetUpsidePct: TargetUpsidePreset =
+    typeof rawUpside === 'number' && VALID_TARGET_UPSIDE.has(rawUpside)
+      ? (rawUpside as TargetUpsidePreset)
+      : null;
+
   let thesisTags = [...DEFAULT_USER_SETTINGS.thesisTags];
   if (Array.isArray(r.thesisTags)) {
     const cleaned = Array.from(
@@ -138,12 +173,26 @@ export function normalizeUserSettings(raw: unknown): UserSettings {
     if (cleaned.length > 0) thesisTags = cleaned;
   }
 
+  let quickTickers = [...DEFAULT_USER_SETTINGS.quickTickers];
+  if (Array.isArray(r.quickTickers)) {
+    const cleanedTickers = Array.from(
+      new Set(
+        r.quickTickers
+          .filter((t): t is string => typeof t === 'string')
+          .map((t) => normalizeUsTicker(t))
+          .filter((t) => TICKER_REGEX.test(t))
+      )
+    ).slice(0, 12);
+    if (cleanedTickers.length > 0) quickTickers = cleanedTickers;
+  }
+
   return {
     theme,
     accent,
     textSize,
     hideAmounts: Boolean(r.hideAmounts),
     defaultSellHorizonMonths,
+    defaultTargetUpsidePct,
     defaultReminderEnabled:
       typeof r.defaultReminderEnabled === 'boolean'
         ? r.defaultReminderEnabled
@@ -157,6 +206,7 @@ export function normalizeUserSettings(raw: unknown): UserSettings {
         : DEFAULT_USER_SETTINGS.showChartsOnDetail,
     defaultSort,
     thesisTags,
+    quickTickers,
     displayName:
       typeof r.displayName === 'string' ? r.displayName.trim().slice(0, 40) : '',
   };

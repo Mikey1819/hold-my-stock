@@ -51,6 +51,7 @@ interface UserSettings {
   textSize: 'compact' | 'normal' | 'large'; // 0.92 | 1.0 | 1.12
   hideAmounts: boolean;
   defaultSellHorizonMonths: 1 | 3 | 6 | 12 | 24;
+  defaultTargetUpsidePct: null | 15 | 20 | 30 | 50; // optional target sell price auto-fill %
   defaultReminderEnabled: boolean;
   reminderHour: number; // 0..23 local hour (presets: 8, 9, 12, 18, 21)
   reminderLeadDays: 0 | 1 | 3 | 7; // same day, 1d, 3d, 1w before estimated sell date
@@ -58,6 +59,7 @@ interface UserSettings {
   showChartsOnDetail: boolean; // show/hide interactive SVG price chart on Trade Detail
   defaultSort: 'sell_date' | 'best_pnl' | 'newest';
   thesisTags: string[];
+  quickTickers: string[]; // up to 12 normalized US tickers for 1-tap Log Buy chips
   displayName: string; // max 40 chars
 }
 ```
