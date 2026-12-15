@@ -22,6 +22,7 @@ import { EventCard } from '@/components/EventCard';
 import { NewsCard } from '@/components/NewsCard';
 import { addTradeNote, deleteTradeNote, listTradeNotes } from '@/db/tradesRepo';
 import { usePalette } from '@/hooks/use-palette';
+import { useSettings } from '@/hooks/use-settings';
 import { useTrades } from '@/hooks/use-trades';
 import { fetchQuote } from '@/services/marketData';
 import {
@@ -48,6 +49,7 @@ import { calculatePnl, getDaysHeld, getSellCountdown } from '@/utils/pricing';
 export default function TradeDetailScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const c = usePalette();
+  const { settings, fontScale } = useSettings();
   const router = useRouter();
   const {
     trades,
@@ -271,6 +273,7 @@ export default function TradeDetailScreen() {
       title: ev.title,
       eventDateMs: ev.dateMs,
       subtitle: ev.subtitle,
+      reminderHour: settings.reminderHour,
     });
     if (notifId) {
       setRemindedIds((prev) => ({ ...prev, [ev.id]: true }));
@@ -340,7 +343,9 @@ export default function TradeDetailScreen() {
                       ]}>
                       {formatPercent(pnl.changePercent)}
                       {pnl.dollarPnl !== null
-                        ? ` (${formatCurrency(pnl.dollarPnl, true)})`
+                        ? settings.hideAmounts
+                          ? ' (••••)'
+                          : ` (${formatCurrency(pnl.dollarPnl, true)})`
                         : ''}
                     </Text>
                   </View>
@@ -384,7 +389,9 @@ export default function TradeDetailScreen() {
                   SHARES & COST
                 </Text>
                 <Text style={[styles.metaVal, { color: c.text }]}>
-                  {trade.shares} sh · {formatCurrency(trade.buyPrice * trade.shares)}
+                  {settings.hideAmounts
+                    ? '•• sh · ••••'
+                    : `${trade.shares} sh · ${formatCurrency(trade.buyPrice * trade.shares)}`}
                 </Text>
               </View>
             )}
@@ -431,7 +438,15 @@ export default function TradeDetailScreen() {
               </Pressable>
             )}
           </View>
-          <Text style={[styles.bodyText, { color: c.text }]}>
+          <Text
+            style={[
+              styles.bodyText,
+              {
+                color: c.text,
+                fontSize: Math.round(15 * fontScale),
+                lineHeight: Math.round(22 * fontScale),
+              },
+            ]}>
             {trade.buyReason}
           </Text>
 

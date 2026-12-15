@@ -17,11 +17,11 @@ import { Ionicons } from '@expo/vector-icons';
 
 import { DateTimeField } from '@/components/DateTimeField';
 import { usePalette } from '@/hooks/use-palette';
+import { useSettings } from '@/hooks/use-settings';
 import { useTrades } from '@/hooks/use-trades';
 import { fetchPriceAtTimestamp, searchUsStocks } from '@/services/marketData';
 import { fetchStockUpcomingEvents } from '@/services/newsAndEvents';
 import {
-  DEFAULT_THESIS_TAGS,
   type HistoricalPriceLookup,
   type PriceSource,
   SELL_HORIZON_PRESETS,
@@ -42,6 +42,7 @@ const POPULAR_TICKERS: StockSearchResult[] = [
 
 export default function LogBuyScreen() {
   const c = usePalette();
+  const { settings } = useSettings();
   const router = useRouter();
   const { addTrade } = useTrades();
 
@@ -67,15 +68,21 @@ export default function LogBuyScreen() {
   const [buyReason, setBuyReason] = useState('');
   const [selectedTags, setSelectedTags] = useState<string[]>([]);
 
+  const defaultPresetObj =
+    SELL_HORIZON_PRESETS.find((p) => p.months === settings.defaultSellHorizonMonths) ??
+    SELL_HORIZON_PRESETS[2];
+
   // Estimated Sell Time & Exit Plan
   const [estimatedSellAt, setEstimatedSellAt] = useState<number>(() =>
-    addMonths(Date.now(), 6)
+    addMonths(Date.now(), defaultPresetObj.months)
   );
-  const [activePreset, setActivePreset] = useState<string | null>('6M');
-  const [sellLabel, setSellLabel] = useState('6 months');
+  const [activePreset, setActivePreset] = useState<string | null>(defaultPresetObj.label);
+  const [sellLabel, setSellLabel] = useState<string>(defaultPresetObj.fullLabel);
   const [targetPriceText, setTargetPriceText] = useState('');
   const [exitCondition, setExitCondition] = useState('');
-  const [reminderEnabled, setReminderEnabled] = useState(true);
+  const [reminderEnabled, setReminderEnabled] = useState(
+    settings.defaultReminderEnabled
+  );
 
   const [saving, setSaving] = useState(false);
 
@@ -197,12 +204,12 @@ export default function LogBuyScreen() {
     setSharesText('');
     setBuyReason('');
     setSelectedTags([]);
-    setEstimatedSellAt(addMonths(now, 6));
-    setActivePreset('6M');
-    setSellLabel('6 months');
+    setEstimatedSellAt(addMonths(now, defaultPresetObj.months));
+    setActivePreset(defaultPresetObj.label);
+    setSellLabel(defaultPresetObj.fullLabel);
     setTargetPriceText('');
     setExitCondition('');
-    setReminderEnabled(true);
+    setReminderEnabled(settings.defaultReminderEnabled);
   };
 
   const parsedBuyPrice = parseFloat(buyPriceText.replace(/,/g, '.'));
@@ -613,7 +620,7 @@ export default function LogBuyScreen() {
           />
 
           <View style={styles.tagsWrap}>
-            {DEFAULT_THESIS_TAGS.map((tag) => {
+            {settings.thesisTags.map((tag) => {
               const active = selectedTags.includes(tag);
               return (
                 <Pressable

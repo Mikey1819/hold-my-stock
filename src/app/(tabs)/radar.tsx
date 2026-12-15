@@ -15,6 +15,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { EventCard } from '@/components/EventCard';
 import { NewsCard } from '@/components/NewsCard';
 import { usePalette } from '@/hooks/use-palette';
+import { useSettings } from '@/hooks/use-settings';
 import { useTrades } from '@/hooks/use-trades';
 import {
   buildUnifiedEventsForTrades,
@@ -26,6 +27,7 @@ import type { StockEvent, StockNewsItem } from '@/types/trade';
 
 export default function RadarScreen() {
   const c = usePalette();
+  const { settings } = useSettings();
   const router = useRouter();
   const { trades } = useTrades();
 
@@ -114,6 +116,7 @@ export default function RadarScreen() {
       title: ev.title,
       eventDateMs: ev.dateMs,
       subtitle: ev.subtitle,
+      reminderHour: settings.reminderHour,
     });
     if (id) {
       setRemindedIds((prev) => ({ ...prev, [ev.id]: true }));

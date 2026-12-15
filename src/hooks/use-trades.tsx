@@ -28,6 +28,7 @@ import type {
 } from '@/types/trade';
 import type { HoldMyStockBackup } from '@/utils/backup';
 import { addMonths } from '@/utils/pricing';
+import { useSettings } from './use-settings';
 
 interface DeletedSnapshot {
   trade: Trade;
@@ -52,7 +53,7 @@ interface TradesContextValue {
   undoLastDelete: () => Promise<void>;
   clearLastDelete: () => void;
   importBackup: (
-    backup: Pick<HoldMyStockBackup, 'trades' | 'notes'>,
+    backup: Pick<HoldMyStockBackup, 'trades' | 'notes' | 'settings'>,
     mode: 'merge' | 'replace'
   ) => Promise<{ addedTrades: number; updatedTrades: number; addedNotes: number }>;
   seedSamplePortfolio: () => Promise<void>;
@@ -61,6 +62,7 @@ interface TradesContextValue {
 const TradesContext = createContext<TradesContextValue | null>(null);
 
 export function TradesProvider({ children }: { children: React.ReactNode }) {
+  const { settings, replaceSettings } = useSettings();
   const [trades, setTrades] = useState<Trade[]>([]);
   const [quotes, setQuotes] = useState<Record<string, QuoteSnapshot>>({});
   const [loading, setLoading] = useState(true);
@@ -114,6 +116,7 @@ export function TradesProvider({ children }: { children: React.ReactNode }) {
         buyPrice: created.buyPrice,
         buyReason: created.buyReason,
         estimatedSellAt: created.estimatedSellAt,
+        reminderHour: settings.reminderHour,
       });
       if (reminderId) {
         const patched = await updateTrade(created.id, { reminderId });
@@ -128,7 +131,7 @@ export function TradesProvider({ children }: { children: React.ReactNode }) {
       .catch(() => {});
 
     return finalTrade;
-  }, []);
+  }, [settings.reminderHour]);
 
   const editTrade = useCallback(
     async (id: string, patch: UpdateTradeInput): Promise<Trade | null> => {
@@ -150,6 +153,7 @@ export function TradesProvider({ children }: { children: React.ReactNode }) {
             buyPrice: patch.buyPrice ?? existing.buyPrice,
             buyReason: patch.buyReason ?? existing.buyReason,
             estimatedSellAt: patch.estimatedSellAt ?? existing.estimatedSellAt,
+            reminderHour: settings.reminderHour,
           });
           nextPatch.reminderId = reminderId;
         } else {
@@ -163,7 +167,7 @@ export function TradesProvider({ children }: { children: React.ReactNode }) {
       }
       return updated;
     },
-    [trades]
+    [trades, settings.reminderHour]
   );
 
   const markTradeClosed = useCallback(
@@ -221,16 +225,19 @@ export function TradesProvider({ children }: { children: React.ReactNode }) {
 
   const importBackup = useCallback(
     async (
-      backup: Pick<HoldMyStockBackup, 'trades' | 'notes'>,
+      backup: Pick<HoldMyStockBackup, 'trades' | 'notes' | 'settings'>,
       mode: 'merge' | 'replace'
     ) => {
       const result = await importBackupRecords(backup, mode);
+      if (backup.settings) {
+        await replaceSettings(backup.settings);
+      }
       const all = await listTrades();
       setTrades(all);
       void loadQuotesForTrades(all, false);
       return result;
     },
-    [loadQuotesForTrades]
+    [loadQuotesForTrades, replaceSettings]
   );
 
   const seedSamplePortfolio = useCallback(async () => {

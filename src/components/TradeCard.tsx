@@ -3,6 +3,7 @@ import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 
 import { usePalette } from '@/hooks/use-palette';
+import { useSettings } from '@/hooks/use-settings';
 import type { QuoteSnapshot, Trade } from '@/types/trade';
 import {
   formatCurrency,
@@ -20,6 +21,8 @@ interface TradeCardProps {
 
 export function TradeCard({ trade, quote, onPress }: TradeCardProps) {
   const c = usePalette();
+  const { settings, fontScale } = useSettings();
+  const hideAmounts = settings.hideAmounts;
   const isClosed = trade.status === 'closed';
   const comparePrice = isClosed ? trade.sellPrice : quote?.price;
   const pnl =
@@ -69,7 +72,7 @@ export function TradeCard({ trade, quote, onPress }: TradeCardProps) {
             {trade.shares !== null && (
               <View style={[styles.shareChip, { backgroundColor: c.surfaceAlt }]}>
                 <Text style={[styles.shareChipText, { color: c.textSecondary }]}>
-                  {trade.shares} sh
+                  {hideAmounts ? '•• sh' : `${trade.shares} sh`}
                 </Text>
               </View>
             )}
@@ -92,7 +95,9 @@ export function TradeCard({ trade, quote, onPress }: TradeCardProps) {
                   <Text style={[styles.pnlText, { color: pnlColor }]}>
                     {formatPercent(pnl.changePercent)}
                     {pnl.dollarPnl !== null
-                      ? ` (${formatCurrency(pnl.dollarPnl, true)})`
+                      ? hideAmounts
+                        ? ' (••••)'
+                        : ` (${formatCurrency(pnl.dollarPnl, true)})`
                       : ''}
                   </Text>
                 </View>
@@ -118,7 +123,16 @@ export function TradeCard({ trade, quote, onPress }: TradeCardProps) {
       {/* Why I Bought Box */}
       <View style={[styles.reasonBox, { backgroundColor: c.surfaceAlt }]}>
         <Text style={[styles.reasonLabel, { color: c.accent }]}>WHY I BOUGHT</Text>
-        <Text numberOfLines={2} style={[styles.reasonText, { color: c.text }]}>
+        <Text
+          numberOfLines={2}
+          style={[
+            styles.reasonText,
+            {
+              color: c.text,
+              fontSize: Math.round(14 * fontScale),
+              lineHeight: Math.round(19 * fontScale),
+            },
+          ]}>
           {trade.buyReason}
         </Text>
         {trade.thesisTags.length > 0 && (

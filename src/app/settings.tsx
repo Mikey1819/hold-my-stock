@@ -8,6 +8,7 @@ import {
   Pressable,
   ScrollView,
   StyleSheet,
+  Switch,
   Text,
   TextInput,
   View,
@@ -15,9 +16,11 @@ import {
 import * as Clipboard from 'expo-clipboard';
 import { Ionicons } from '@expo/vector-icons';
 
+import { ACCENT_SWATCHES } from '@/constants/theme';
 import { DB_NAME, getSchemaVersion } from '@/db/client';
 import { listAllNotes } from '@/db/tradesRepo';
 import { usePalette } from '@/hooks/use-palette';
+import { useSettings } from '@/hooks/use-settings';
 import { useTrades } from '@/hooks/use-trades';
 import {
   checkLatestGithubRelease,
@@ -29,11 +32,28 @@ import {
   pickBackupJsonFile,
   readSafeCopy,
 } from '@/services/backupStorage';
+import {
+  type HoldingsSortMode,
+  REMINDER_HOUR_OPTIONS,
+  type SellHorizonMonths,
+  type TextSizePreference,
+  type ThemePreference,
+} from '@/types/settings';
+import { SELL_HORIZON_PRESETS } from '@/types/trade';
 import { parseBackupPayload, serializeBackup } from '@/utils/backup';
 import { formatDateTime } from '@/utils/format';
 
 export default function SettingsScreen() {
   const c = usePalette();
+  const {
+    settings,
+    resolvedScheme,
+    updateSettings,
+    addCustomTag,
+    removeThesisTag,
+    resetDefaultTags,
+    resetAllSettings,
+  } = useSettings();
   const { trades, importBackup } = useTrades();
   const versionInfo = getAppVersionInfo();
 
@@ -46,8 +66,15 @@ export default function SettingsScreen() {
   const [updateError, setUpdateError] = useState<string | null>(null);
   const [busyAction, setBusyAction] = useState<string | null>(null);
 
+  const [displayNameDraft, setDisplayNameDraft] = useState(settings.displayName);
+  const [newTagText, setNewTagText] = useState('');
+
   const [pasteModalOpen, setPasteModalOpen] = useState(false);
   const [pastedJson, setPastedJson] = useState('');
+
+  useEffect(() => {
+    setDisplayNameDraft(settings.displayName);
+  }, [settings.displayName]);
 
   useEffect(() => {
     void getSchemaVersion().then(setSchemaVersion).catch(() => {});
@@ -66,6 +93,15 @@ export default function SettingsScreen() {
     }
   };
 
+  const handleAddTag = async () => {
+    const ok = await addCustomTag(newTagText);
+    if (ok) {
+      setNewTagText('');
+    } else if (newTagText.trim()) {
+      notify('Tag Already Exists', 'That tag is already in your list (or exceeds 32 chars).');
+    }
+  };
+
   const handleCheckUpdate = async () => {
     setCheckingUpdate(true);
     setUpdateError(null);
@@ -73,7 +109,7 @@ export default function SettingsScreen() {
       const rel = await checkLatestGithubRelease();
       if (!rel) {
         setUpdateError(
-          'No published GitHub Release found yet (or repository is private). Tap "Open Releases Page" below to download directly when signed into GitHub.'
+          'No published GitHub Release found yet (or repository is private). Tap "Releases" to open GitHub directly.'
         );
       }
       setLatestRelease(rel);
@@ -96,9 +132,9 @@ export default function SettingsScreen() {
     setBusyAction('json');
     try {
       const notes = await listAllNotes();
-      const res = await exportJsonBackup(trades, notes);
+      const res = await exportJsonBackup(trades, notes, settings);
       if (res.method === 'clipboard') {
-        notify('Backup Copied', 'Backup JSON was copied to your clipboard.');
+        notify('Backup Copied', 'Backup JSON (with settings) copied to clipboard.');
       } else if (res.method === 'download') {
         notify('Backup Downloaded', `Saved ${res.filename}.`);
       }
@@ -113,11 +149,11 @@ export default function SettingsScreen() {
     setBusyAction('copy');
     try {
       const notes = await listAllNotes();
-      const json = serializeBackup(trades, notes);
+      const json = serializeBackup(trades, notes, Date.now(), settings);
       await Clipboard.setStringAsync(json);
       notify(
         'Copied to Clipboard',
-        `Copied ${trades.length} trade(s) and ${notes.length} note(s) as JSON.`
+        `Copied ${trades.length} trade(s), ${notes.length} note(s), and your settings as JSON.`
       );
     } finally {
       setBusyAction(null);
@@ -203,8 +239,405 @@ export default function SettingsScreen() {
   return (
     <ScrollView
       style={{ flex: 1, backgroundColor: c.bg }}
-      contentContainerStyle={styles.content}>
-      {/* Phone APK Updates & Versioning */}
+      contentContainerStyle={styles.content}
+      keyboardShouldPersistTaps="handled">
+      {/* 1. Appearance & Personalization */}
+      <View
+        style={[
+          styles.card,
+          { backgroundColor: c.surface, borderColor: c.border },
+        ]}>
+        <View style={styles.rowHeader}>
+          <Ionicons name="color-palette-outline" size={18} color={c.accent} />
+          <Text style={[styles.sectionTitle, { color: c.text }]}>
+            Personalization
+          </Text>
+        </View>
+
+        {/* Display Name */}
+        <View style={{ gap: 5 }}>
+          <Text style={[styles.fieldLabel, { color: c.textSecondary }]}>
+            Your Name / Ledger Label (optional)
+          </Text>
+          <View style={styles.inlineRow}>
+            <TextInput
+              value={displayNameDraft}
+              onChangeText={setDisplayNameDraft}
+              onBlur={() => {
+                if (displayNameDraft.trim() !== settings.displayName) {
+                  void updateSettings({ displayName: displayNameDraft.trim() });
+                }
+              }}
+              placeholder="e.g. Mikey"
+              placeholderTextColor={c.textMuted}
+              style={[
+                styles.textInput,
+                {
+                  backgroundColor: c.surfaceAlt,
+                  borderColor: c.border,
+                  color: c.text,
+                  flex: 1,
+                },
+              ]}
+            />
+            {displayNameDraft.trim() !== settings.displayName && (
+              <Pressable
+                onPress={() =>
+                  void updateSettings({ displayName: displayNameDraft.trim() })
+                }
+                style={[styles.smallBtn, { backgroundColor: c.accent }]}>
+                <Text style={{ color: c.accentText, fontWeight: '800', fontSize: 13 }}>
+                  Save
+                </Text>
+              </Pressable>
+            )}
+          </View>
+        </View>
+
+        {/* Theme Mode */}
+        <View style={{ gap: 6 }}>
+          <Text style={[styles.fieldLabel, { color: c.textSecondary }]}>
+            Theme
+          </Text>
+          <View style={styles.segmentRow}>
+            {(
+              [
+                ['system', 'System'],
+                ['dark', 'Dark'],
+                ['light', 'Light'],
+              ] as [ThemePreference, string][]
+            ).map(([mode, label]) => {
+              const active = settings.theme === mode;
+              return (
+                <Pressable
+                  key={mode}
+                  onPress={() => void updateSettings({ theme: mode })}
+                  style={[
+                    styles.segmentBtn,
+                    {
+                      backgroundColor: active ? c.accent : c.surfaceAlt,
+                      borderColor: active ? c.accent : c.border,
+                    },
+                  ]}>
+                  <Text
+                    style={[
+                      styles.segmentText,
+                      { color: active ? c.accentText : c.text },
+                    ]}>
+                    {label}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </View>
+        </View>
+
+        {/* Accent Color Swatches */}
+        <View style={{ gap: 6 }}>
+          <Text style={[styles.fieldLabel, { color: c.textSecondary }]}>
+            Accent Color
+          </Text>
+          <View style={styles.swatchRow}>
+            {ACCENT_SWATCHES.map((sw) => {
+              const active = settings.accent === sw.id;
+              const swatchColor = sw[resolvedScheme].accent;
+              return (
+                <Pressable
+                  key={sw.id}
+                  onPress={() => void updateSettings({ accent: sw.id })}
+                  style={styles.swatchItem}
+                  accessibilityLabel={`${sw.label} accent`}>
+                  <View
+                    style={[
+                      styles.swatchCircle,
+                      {
+                        backgroundColor: swatchColor,
+                        borderColor: active ? c.text : 'transparent',
+                        borderWidth: active ? 2.5 : 0,
+                      },
+                    ]}>
+                    {active && (
+                      <Ionicons
+                        name="checkmark"
+                        size={16}
+                        color={sw[resolvedScheme].accentText}
+                      />
+                    )}
+                  </View>
+                  <Text
+                    style={[
+                      styles.swatchLabel,
+                      { color: active ? c.text : c.textSecondary },
+                    ]}>
+                    {sw.label}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </View>
+        </View>
+
+        {/* Text Size */}
+        <View style={{ gap: 6 }}>
+          <Text style={[styles.fieldLabel, { color: c.textSecondary }]}>
+            Thesis Text Size
+          </Text>
+          <View style={styles.segmentRow}>
+            {(
+              [
+                ['compact', 'Compact'],
+                ['normal', 'Normal'],
+                ['large', 'Large'],
+              ] as [TextSizePreference, string][]
+            ).map(([size, label]) => {
+              const active = settings.textSize === size;
+              return (
+                <Pressable
+                  key={size}
+                  onPress={() => void updateSettings({ textSize: size })}
+                  style={[
+                    styles.segmentBtn,
+                    {
+                      backgroundColor: active ? c.accent : c.surfaceAlt,
+                      borderColor: active ? c.accent : c.border,
+                    },
+                  ]}>
+                  <Text
+                    style={[
+                      styles.segmentText,
+                      { color: active ? c.accentText : c.text },
+                    ]}>
+                    {label}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </View>
+        </View>
+
+        {/* Privacy Mode */}
+        <View style={[styles.switchRow, { borderTopColor: c.border }]}>
+          <View style={{ flex: 1 }}>
+            <Text style={[styles.switchTitle, { color: c.text }]}>
+              Privacy Mode (Hide $ & Shares)
+            </Text>
+            <Text style={[styles.switchSub, { color: c.textSecondary }]}>
+              Masks position sizes & dollar P/L while keeping % gains visible
+            </Text>
+          </View>
+          <Switch
+            value={settings.hideAmounts}
+            onValueChange={(v) => void updateSettings({ hideAmounts: v })}
+            trackColor={{ false: c.border, true: c.accent }}
+          />
+        </View>
+      </View>
+
+      {/* 2. Trading & Reminder Defaults */}
+      <View
+        style={[
+          styles.card,
+          { backgroundColor: c.surface, borderColor: c.border },
+        ]}>
+        <View style={styles.rowHeader}>
+          <Ionicons name="settings-outline" size={18} color={c.accent} />
+          <Text style={[styles.sectionTitle, { color: c.text }]}>
+            Trading & Alert Defaults
+          </Text>
+        </View>
+
+        <View style={{ gap: 6 }}>
+          <Text style={[styles.fieldLabel, { color: c.textSecondary }]}>
+            Default Estimated Sell Horizon
+          </Text>
+          <View style={styles.segmentRow}>
+            {SELL_HORIZON_PRESETS.map((p) => {
+              const active = settings.defaultSellHorizonMonths === p.months;
+              return (
+                <Pressable
+                  key={p.label}
+                  onPress={() =>
+                    void updateSettings({
+                      defaultSellHorizonMonths: p.months as SellHorizonMonths,
+                    })
+                  }
+                  style={[
+                    styles.segmentBtn,
+                    {
+                      backgroundColor: active ? c.accent : c.surfaceAlt,
+                      borderColor: active ? c.accent : c.border,
+                    },
+                  ]}>
+                  <Text
+                    style={[
+                      styles.segmentText,
+                      { color: active ? c.accentText : c.text },
+                    ]}>
+                    {p.label}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </View>
+        </View>
+
+        <View style={{ gap: 6 }}>
+          <Text style={[styles.fieldLabel, { color: c.textSecondary }]}>
+            Default Holdings Sort
+          </Text>
+          <View style={styles.segmentRow}>
+            {(
+              [
+                ['sell_date', 'Sell Date'],
+                ['best_pnl', 'Best P/L'],
+                ['newest', 'Newest'],
+              ] as [HoldingsSortMode, string][]
+            ).map(([sort, label]) => {
+              const active = settings.defaultSort === sort;
+              return (
+                <Pressable
+                  key={sort}
+                  onPress={() => void updateSettings({ defaultSort: sort })}
+                  style={[
+                    styles.segmentBtn,
+                    {
+                      backgroundColor: active ? c.accent : c.surfaceAlt,
+                      borderColor: active ? c.accent : c.border,
+                    },
+                  ]}>
+                  <Text
+                    style={[
+                      styles.segmentText,
+                      { color: active ? c.accentText : c.text },
+                    ]}>
+                    {label}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </View>
+        </View>
+
+        <View style={{ gap: 6 }}>
+          <Text style={[styles.fieldLabel, { color: c.textSecondary }]}>
+            Preferred Reminder Hour (Local Time)
+          </Text>
+          <View style={styles.chipsWrap}>
+            {REMINDER_HOUR_OPTIONS.map((opt) => {
+              const active = settings.reminderHour === opt.hour;
+              return (
+                <Pressable
+                  key={opt.hour}
+                  onPress={() => void updateSettings({ reminderHour: opt.hour })}
+                  style={[
+                    styles.choiceChip,
+                    {
+                      backgroundColor: active ? c.accent : c.surfaceAlt,
+                      borderColor: active ? c.accent : c.border,
+                    },
+                  ]}>
+                  <Text
+                    style={[
+                      styles.choiceChipText,
+                      { color: active ? c.accentText : c.text },
+                    ]}>
+                    {opt.label}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </View>
+        </View>
+
+        <View style={[styles.switchRow, { borderTopColor: c.border }]}>
+          <View style={{ flex: 1 }}>
+            <Text style={[styles.switchTitle, { color: c.text }]}>
+              Enable Sell-Date Alerts by Default
+            </Text>
+            <Text style={[styles.switchSub, { color: c.textSecondary }]}>
+              Pre-toggles reminder ON when logging a new buy
+            </Text>
+          </View>
+          <Switch
+            value={settings.defaultReminderEnabled}
+            onValueChange={(v) =>
+              void updateSettings({ defaultReminderEnabled: v })
+            }
+            trackColor={{ false: c.border, true: c.accent }}
+          />
+        </View>
+      </View>
+
+      {/* 3. Custom Thesis Tags */}
+      <View
+        style={[
+          styles.card,
+          { backgroundColor: c.surface, borderColor: c.border },
+        ]}>
+        <View style={styles.rowHeaderSpace}>
+          <View style={styles.rowHeader}>
+            <Ionicons name="pricetags-outline" size={18} color={c.accent} />
+            <Text style={[styles.sectionTitle, { color: c.text }]}>
+              My Thesis Tags ({settings.thesisTags.length})
+            </Text>
+          </View>
+          <Pressable onPress={() => void resetDefaultTags()}>
+            <Text style={{ color: c.accent, fontSize: 12, fontWeight: '700' }}>
+              Reset Defaults
+            </Text>
+          </Pressable>
+        </View>
+
+        <View style={styles.inlineRow}>
+          <TextInput
+            value={newTagText}
+            onChangeText={setNewTagText}
+            onSubmitEditing={() => void handleAddTag()}
+            placeholder="Add tag (e.g. Semiconductors, Moat, FOMO Check)"
+            placeholderTextColor={c.textMuted}
+            style={[
+              styles.textInput,
+              {
+                backgroundColor: c.surfaceAlt,
+                borderColor: c.border,
+                color: c.text,
+                flex: 1,
+              },
+            ]}
+          />
+          <Pressable
+            onPress={() => void handleAddTag()}
+            style={[styles.smallBtn, { backgroundColor: c.accent }]}>
+            <Text style={{ color: c.accentText, fontWeight: '800', fontSize: 13 }}>
+              + Add
+            </Text>
+          </Pressable>
+        </View>
+
+        <View style={styles.chipsWrap}>
+          {settings.thesisTags.map((tag) => (
+            <View
+              key={tag}
+              style={[
+                styles.tagManageChip,
+                { backgroundColor: c.surfaceAlt, borderColor: c.border },
+              ]}>
+              <Text style={[styles.choiceChipText, { color: c.text }]}>
+                {tag}
+              </Text>
+              {settings.thesisTags.length > 1 && (
+                <Pressable
+                  onPress={() => void removeThesisTag(tag)}
+                  hitSlop={6}>
+                  <Ionicons name="close-circle" size={15} color={c.textMuted} />
+                </Pressable>
+              )}
+            </View>
+          ))}
+        </View>
+      </View>
+
+      {/* 4. Phone APK Updates & Versioning */}
       <View
         style={[
           styles.card,
@@ -219,7 +652,7 @@ export default function SettingsScreen() {
         <Text style={[styles.desc, { color: c.textSecondary }]}>
           Every GitHub release uses the same app ID and signing key with a
           strictly higher build number, so installing a new APK updates in place
-          and keeps all your stock theses.
+          and keeps all your trades & settings.
         </Text>
 
         <View style={styles.metaGrid}>
@@ -319,7 +752,7 @@ export default function SettingsScreen() {
         </View>
       </View>
 
-      {/* Backup & Restore */}
+      {/* 5. Backup & Restore */}
       <View
         style={[
           styles.card,
@@ -332,9 +765,8 @@ export default function SettingsScreen() {
           </Text>
         </View>
         <Text style={[styles.desc, { color: c.textSecondary }]}>
-          HoldMyStock automatically maintains two local copies (SQLite + private
-          safe copy). Export a portable JSON backup anytime before switching
-          phones.
+          HoldMyStock keeps two local copies (SQLite + private safe copy). JSON
+          backups include your trades, notes, and personalization settings.
         </Text>
 
         <View style={styles.actionList}>
@@ -351,7 +783,7 @@ export default function SettingsScreen() {
                 Export Full JSON Backup
               </Text>
               <Text style={[styles.actionSub, { color: c.textSecondary }]}>
-                Includes every trade, buy reason, tag, sell plan & check-in note
+                Includes trades, theses, notes & personalization settings
               </Text>
             </View>
           </Pressable>
@@ -419,7 +851,7 @@ export default function SettingsScreen() {
         </View>
       </View>
 
-      {/* Update Safety Guarantees */}
+      {/* 6. Update Safety Guarantees & Reset */}
       <View
         style={[
           styles.card,
@@ -441,6 +873,18 @@ export default function SettingsScreen() {
             </Text>
           </View>
         ))}
+
+        <Pressable
+          onPress={() => void resetAllSettings()}
+          style={[
+            styles.secondaryBtn,
+            { backgroundColor: c.surfaceAlt, borderColor: c.border, marginTop: 4 },
+          ]}>
+          <Ionicons name="refresh-outline" size={15} color={c.textSecondary} />
+          <Text style={[styles.secondaryBtnText, { color: c.textSecondary }]}>
+            Reset Personalization Settings
+          </Text>
+        </Pressable>
       </View>
 
       {/* Paste JSON Backup Modal */}
@@ -499,7 +943,7 @@ export default function SettingsScreen() {
 const styles = StyleSheet.create({
   content: {
     padding: 16,
-    paddingBottom: 40,
+    paddingBottom: 42,
     gap: 14,
   },
   card: {
@@ -513,6 +957,11 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 8,
   },
+  rowHeaderSpace: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
   sectionTitle: {
     fontSize: 16,
     fontWeight: '800',
@@ -522,9 +971,108 @@ const styles = StyleSheet.create({
     fontWeight: '800',
     letterSpacing: 0.8,
   },
+  fieldLabel: {
+    fontSize: 12,
+    fontWeight: '700',
+  },
   desc: {
     fontSize: 13,
     lineHeight: 19,
+  },
+  inlineRow: {
+    flexDirection: 'row',
+    gap: 8,
+    alignItems: 'center',
+  },
+  textInput: {
+    borderWidth: 1,
+    borderRadius: 10,
+    paddingHorizontal: 12,
+    height: 40,
+    fontSize: 14,
+  },
+  smallBtn: {
+    paddingHorizontal: 14,
+    height: 40,
+    borderRadius: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  segmentRow: {
+    flexDirection: 'row',
+    gap: 7,
+  },
+  segmentBtn: {
+    flex: 1,
+    paddingVertical: 9,
+    borderRadius: 10,
+    borderWidth: 1,
+    alignItems: 'center',
+  },
+  segmentText: {
+    fontSize: 12,
+    fontWeight: '800',
+  },
+  swatchRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    gap: 6,
+  },
+  swatchItem: {
+    alignItems: 'center',
+    gap: 4,
+    flex: 1,
+  },
+  swatchCircle: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  swatchLabel: {
+    fontSize: 11,
+    fontWeight: '700',
+  },
+  chipsWrap: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 7,
+  },
+  choiceChip: {
+    paddingHorizontal: 11,
+    paddingVertical: 6,
+    borderRadius: 999,
+    borderWidth: 1,
+  },
+  choiceChipText: {
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  tagManageChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingLeft: 10,
+    paddingRight: 7,
+    paddingVertical: 5,
+    borderRadius: 999,
+    borderWidth: 1,
+  },
+  switchRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    paddingTop: 10,
+    borderTopWidth: StyleSheet.hairlineWidth,
+  },
+  switchTitle: {
+    fontSize: 14,
+    fontWeight: '700',
+  },
+  switchSub: {
+    fontSize: 12,
+    marginTop: 2,
   },
   metaGrid: {
     flexDirection: 'row',

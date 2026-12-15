@@ -15,6 +15,7 @@ import { Ionicons } from '@expo/vector-icons';
 
 import { TradeCard } from '@/components/TradeCard';
 import { usePalette } from '@/hooks/use-palette';
+import { useSettings } from '@/hooks/use-settings';
 import { useTrades } from '@/hooks/use-trades';
 import { formatCurrency, formatPercent } from '@/utils/format';
 import { calculatePnl, getSellCountdown } from '@/utils/pricing';
@@ -30,6 +31,7 @@ const SORT_LABELS: Record<SortMode, string> = {
 
 export default function HoldingsScreen() {
   const c = usePalette();
+  const { settings } = useSettings();
   const router = useRouter();
   const {
     openTrades,
@@ -47,7 +49,8 @@ export default function HoldingsScreen() {
   const [seeding, setSeeding] = useState(false);
   const [searchText, setSearchText] = useState('');
   const [filterMode, setFilterMode] = useState<FilterMode>('all');
-  const [sortMode, setSortMode] = useState<SortMode>('sell_date');
+  const [sortOverride, setSortOverride] = useState<SortMode | null>(null);
+  const sortMode: SortMode = sortOverride ?? settings.defaultSort;
 
   const onRefresh = async () => {
     setRefreshing(true);
@@ -68,9 +71,10 @@ export default function HoldingsScreen() {
   };
 
   const cycleSort = () => {
-    setSortMode((prev) =>
-      prev === 'sell_date' ? 'best_pnl' : prev === 'best_pnl' ? 'newest' : 'sell_date'
-    );
+    setSortOverride((prev) => {
+      const cur = prev ?? settings.defaultSort;
+      return cur === 'sell_date' ? 'best_pnl' : cur === 'best_pnl' ? 'newest' : 'sell_date';
+    });
   };
 
   const summary = useMemo(() => {
@@ -183,6 +187,11 @@ export default function HoldingsScreen() {
         ListHeaderComponent={
           openTrades.length > 0 ? (
             <View style={{ marginBottom: 12, gap: 10 }}>
+              {settings.displayName ? (
+                <Text style={[styles.greetingText, { color: c.textSecondary }]}>
+                  {settings.displayName}’s thesis ledger
+                </Text>
+              ) : null}
               {/* Summary cards */}
               <View style={styles.summaryGrid}>
                 <View
@@ -230,7 +239,9 @@ export default function HoldingsScreen() {
                       </Text>
                       <Text style={[styles.summarySub, { color: c.textMuted }]}>
                         {summary.totalDollarPnl !== null
-                          ? formatCurrency(summary.totalDollarPnl, true)
+                          ? settings.hideAmounts
+                            ? '•••• (Privacy on)'
+                            : formatCurrency(summary.totalDollarPnl, true)
                           : 'Add shares for $ P/L'}
                       </Text>
                     </>
@@ -440,6 +451,10 @@ const styles = StyleSheet.create({
   summaryGrid: {
     flexDirection: 'row',
     gap: 10,
+  },
+  greetingText: {
+    fontSize: 13,
+    fontWeight: '700',
   },
   summaryCard: {
     flex: 1,

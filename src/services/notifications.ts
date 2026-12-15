@@ -49,6 +49,7 @@ export async function scheduleSellReminder(params: {
   buyPrice: number;
   buyReason: string;
   estimatedSellAt: number;
+  reminderHour?: number;
 }): Promise<string | null> {
   if (Platform.OS === 'web') return null;
 
@@ -56,9 +57,15 @@ export async function scheduleSellReminder(params: {
     const granted = await ensureNotificationPermission();
     if (!granted) return null;
 
-    // Schedule at 9:00 AM local time on the estimated sell date (or 1 hour from now if date is today/past)
+    const hour =
+      typeof params.reminderHour === 'number' &&
+      params.reminderHour >= 0 &&
+      params.reminderHour <= 23
+        ? params.reminderHour
+        : 9;
+
     const target = new Date(params.estimatedSellAt);
-    target.setHours(9, 0, 0, 0);
+    target.setHours(hour, 0, 0, 0);
 
     const minTrigger = Date.now() + 60 * 1000;
     const fireAt = target.getTime() > minTrigger ? target : new Date(Date.now() + 60 * 60 * 1000);
@@ -94,6 +101,7 @@ export async function scheduleEventReminder(params: {
   title: string;
   eventDateMs: number;
   subtitle?: string;
+  reminderHour?: number;
 }): Promise<string | null> {
   if (Platform.OS === 'web') return null;
 
@@ -101,9 +109,15 @@ export async function scheduleEventReminder(params: {
     const granted = await ensureNotificationPermission();
     if (!granted) return null;
 
-    // Remind 1 day before at 9:00 AM local time (or 2 minutes from now if event is tomorrow/today)
+    const hour =
+      typeof params.reminderHour === 'number' &&
+      params.reminderHour >= 0 &&
+      params.reminderHour <= 23
+        ? params.reminderHour
+        : 9;
+
     const reminderDate = new Date(params.eventDateMs - 24 * 60 * 60 * 1000);
-    reminderDate.setHours(9, 0, 0, 0);
+    reminderDate.setHours(hour, 0, 0, 0);
 
     const fireAt =
       reminderDate.getTime() > Date.now() + 60 * 1000

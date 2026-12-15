@@ -1,8 +1,6 @@
-import { useColorScheme } from 'react-native';
-
-import { type AppColors, Palette } from '@/constants/theme';
+import { type AppColors } from '@/constants/theme';
+import { useSettings } from '@/hooks/use-settings';
 
 export function usePalette(): AppColors {
-  const scheme = useColorScheme();
-  return scheme === 'dark' ? Palette.dark : Palette.light;
+  return useSettings().palette;
 }

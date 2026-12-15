@@ -7,6 +7,10 @@ import {
   parseNasdaqEarnings,
   parseUsCalendarDate,
 } from '../src/services/newsAndEvents.ts';
+import {
+  DEFAULT_USER_SETTINGS,
+  normalizeUserSettings,
+} from '../src/types/settings.ts';
 import type { StockEvent, Trade, TradeNote } from '../src/types/trade.ts';
 import {
   mergeBackups,
@@ -268,4 +272,52 @@ test('backup serialize, parse, safe merge & CSV export preserve all data', () =>
   const csv = tradesToCsv([tradeA]);
   assert.match(csv, /^Symbol,Company,Status/);
   assert.match(csv, /"Services margin, ""strong"" cash flow"/);
+});
+
+test('personalization settings normalize defensively and round-trip through backup JSON', () => {
+  const normalized = normalizeUserSettings({
+    theme: 'light',
+    accent: 'violet',
+    textSize: 'large',
+    hideAmounts: true,
+    defaultSellHorizonMonths: 12,
+    defaultReminderEnabled: false,
+    reminderHour: 21,
+    defaultSort: 'best_pnl',
+    thesisTags: ['Moat', '  Moat  ', '', 'Semiconductors'],
+    displayName: '  Mikey  ',
+  });
+  assert.equal(normalized.theme, 'light');
+  assert.equal(normalized.accent, 'violet');
+  assert.equal(normalized.textSize, 'large');
+  assert.equal(normalized.hideAmounts, true);
+  assert.equal(normalized.defaultSellHorizonMonths, 12);
+  assert.equal(normalized.reminderHour, 21);
+  assert.deepEqual(normalized.thesisTags, ['Moat', 'Semiconductors']);
+  assert.equal(normalized.displayName, 'Mikey');
+
+  // Invalid values safely fall back to defaults
+  const fallback = normalizeUserSettings({
+    theme: 'neon',
+    accent: 'rainbow',
+    reminderHour: 99,
+    defaultSellHorizonMonths: 999,
+    thesisTags: [],
+  });
+  assert.equal(fallback.theme, DEFAULT_USER_SETTINGS.theme);
+  assert.equal(fallback.accent, DEFAULT_USER_SETTINGS.accent);
+  assert.equal(fallback.reminderHour, DEFAULT_USER_SETTINGS.reminderHour);
+  assert.equal(
+    fallback.defaultSellHorizonMonths,
+    DEFAULT_USER_SETTINGS.defaultSellHorizonMonths
+  );
+  assert.ok(fallback.thesisTags.length >= 5);
+
+  // Settings round-trip inside backup payload
+  const json = serializeBackup([], [], Date.UTC(2026, 11, 16, 0, 0, 0), normalized);
+  const parsed = parseBackupPayload(json);
+  assert.ok(parsed.settings);
+  assert.equal(parsed.settings?.accent, 'violet');
+  assert.equal(parsed.settings?.reminderHour, 21);
+  assert.equal(parsed.settings?.displayName, 'Mikey');
 });

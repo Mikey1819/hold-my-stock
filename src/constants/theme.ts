@@ -1,5 +1,53 @@
 import { Platform } from 'react-native';
 
+import type { AccentId } from '../types/settings';
+
+export interface AccentSwatch {
+  id: AccentId;
+  label: string;
+  light: { accent: string; accentSoft: string; accentText: string };
+  dark: { accent: string; accentSoft: string; accentText: string };
+}
+
+export const ACCENT_SWATCHES: AccentSwatch[] = [
+  {
+    id: 'teal',
+    label: 'Teal',
+    light: { accent: '#0F766E', accentSoft: '#CCFBF1', accentText: '#FFFFFF' },
+    dark: { accent: '#2DD4BF', accentSoft: '#134E4A', accentText: '#042F2E' },
+  },
+  {
+    id: 'emerald',
+    label: 'Emerald',
+    light: { accent: '#15803D', accentSoft: '#DCFCE7', accentText: '#FFFFFF' },
+    dark: { accent: '#34D399', accentSoft: '#064E3B', accentText: '#022C22' },
+  },
+  {
+    id: 'ocean',
+    label: 'Ocean',
+    light: { accent: '#1D4ED8', accentSoft: '#DBEAFE', accentText: '#FFFFFF' },
+    dark: { accent: '#60A5FA', accentSoft: '#1E3A8A', accentText: '#0B1A3C' },
+  },
+  {
+    id: 'violet',
+    label: 'Violet',
+    light: { accent: '#6D28D9', accentSoft: '#EDE9FE', accentText: '#FFFFFF' },
+    dark: { accent: '#A78BFA', accentSoft: '#4C1D95', accentText: '#1E0A3C' },
+  },
+  {
+    id: 'amber',
+    label: 'Amber',
+    light: { accent: '#B45309', accentSoft: '#FEF3C7', accentText: '#FFFFFF' },
+    dark: { accent: '#FBBF24', accentSoft: '#78350F', accentText: '#2A1202' },
+  },
+  {
+    id: 'rose',
+    label: 'Rose',
+    light: { accent: '#BE123C', accentSoft: '#FFE4E6', accentText: '#FFFFFF' },
+    dark: { accent: '#FB7185', accentSoft: '#881337', accentText: '#2E0511' },
+  },
+];
+
 export const Palette = {
   light: {
     bg: '#F4F6F8',
@@ -49,9 +97,46 @@ export const Palette = {
   },
 } as const;
 
-export type AppColors = (typeof Palette)['light'] | (typeof Palette)['dark'];
+export interface AppColors {
+  bg: string;
+  surface: string;
+  surfaceAlt: string;
+  border: string;
+  text: string;
+  textSecondary: string;
+  textMuted: string;
+  accent: string;
+  accentSoft: string;
+  accentText: string;
+  profit: string;
+  profitBg: string;
+  loss: string;
+  lossBg: string;
+  warning: string;
+  warningBg: string;
+  earnings: string;
+  earningsBg: string;
+  dividend: string;
+  dividendBg: string;
+  tabBar: string;
+}
 
-// Keep legacy exports compatible with any unused template helpers
+export function buildPalette(
+  scheme: 'light' | 'dark',
+  accentId: AccentId = 'teal'
+): AppColors {
+  const base = Palette[scheme];
+  const swatch =
+    ACCENT_SWATCHES.find((s) => s.id === accentId) ?? ACCENT_SWATCHES[0];
+  const accentSet = swatch[scheme];
+  return {
+    ...base,
+    accent: accentSet.accent,
+    accentSoft: accentSet.accentSoft,
+    accentText: accentSet.accentText,
+  };
+}
+
 export const Colors = {
   light: {
     text: Palette.light.text,

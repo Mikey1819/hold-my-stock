@@ -5,6 +5,7 @@ import * as DocumentPicker from 'expo-document-picker';
 import { File, Paths } from 'expo-file-system';
 import * as Sharing from 'expo-sharing';
 
+import type { UserSettings } from '../types/settings';
 import type { Trade, TradeNote } from '../types/trade';
 import {
   type HoldMyStockBackup,
@@ -98,10 +99,11 @@ function dateStamp(): string {
 
 export async function exportJsonBackup(
   trades: Trade[],
-  notes: TradeNote[]
+  notes: TradeNote[],
+  settings?: UserSettings
 ): Promise<{ method: 'share' | 'download' | 'clipboard'; filename: string }> {
   const filename = `holdmystock-backup-${dateStamp()}.json`;
-  const json = serializeBackup(trades, notes);
+  const json = serializeBackup(trades, notes, Date.now(), settings);
 
   if (Platform.OS === 'web') {
     triggerWebDownload(filename, json, 'application/json');

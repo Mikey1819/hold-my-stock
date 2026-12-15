@@ -1,22 +1,40 @@
 import React from 'react';
-import { Platform, Pressable } from 'react-native';
+import { Platform, Pressable, View } from 'react-native';
 import { Tabs, useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 
 import { usePalette } from '@/hooks/use-palette';
+import { useSettings } from '@/hooks/use-settings';
 
 export default function TabsLayout() {
   const c = usePalette();
   const router = useRouter();
+  const { settings, updateSettings } = useSettings();
 
-  const settingsButton = () => (
-    <Pressable
-      onPress={() => router.push('/settings')}
-      hitSlop={10}
-      style={{ marginRight: 14, padding: 4 }}
-      accessibilityLabel="Backup and Updates">
-      <Ionicons name="shield-checkmark-outline" size={22} color={c.accent} />
-    </Pressable>
+  const headerActions = () => (
+    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginRight: 12 }}>
+      <Pressable
+        onPress={() => void updateSettings({ hideAmounts: !settings.hideAmounts })}
+        hitSlop={8}
+        style={{ padding: 5 }}
+        accessibilityLabel={
+          settings.hideAmounts ? 'Show dollar amounts' : 'Hide dollar amounts'
+        }>
+        <Ionicons
+          name={settings.hideAmounts ? 'eye-off-outline' : 'eye-outline'}
+          size={21}
+          color={settings.hideAmounts ? c.warning : c.textSecondary}
+        />
+      </Pressable>
+
+      <Pressable
+        onPress={() => router.push('/settings')}
+        hitSlop={8}
+        style={{ padding: 5 }}
+        accessibilityLabel="Settings and Backup">
+        <Ionicons name="options-outline" size={22} color={c.accent} />
+      </Pressable>
+    </View>
   );
 
   return (
@@ -26,7 +44,7 @@ export default function TabsLayout() {
         headerTintColor: c.text,
         headerShadowVisible: false,
         headerTitleStyle: { fontWeight: '800', fontSize: 18 },
-        headerRight: settingsButton,
+        headerRight: headerActions,
         tabBarActiveTintColor: c.accent,
         tabBarInactiveTintColor: c.textMuted,
         tabBarStyle: {

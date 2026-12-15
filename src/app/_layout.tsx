@@ -1,23 +1,18 @@
 import React, { useEffect } from 'react';
-import { Platform, StyleSheet, useColorScheme, View } from 'react-native';
+import { Platform, StyleSheet, View } from 'react-native';
 import { DarkTheme, DefaultTheme, Stack, ThemeProvider } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
 
 import { ErrorBoundary } from '@/components/ErrorBoundary';
-import { Palette } from '@/constants/theme';
+import { SettingsProvider, useSettings } from '@/hooks/use-settings';
 import { TradesProvider } from '@/hooks/use-trades';
 
 SplashScreen.preventAutoHideAsync().catch(() => {});
 
-export default function RootLayout() {
-  const scheme = useColorScheme();
-  const isDark = scheme === 'dark';
-  const colors = isDark ? Palette.dark : Palette.light;
-
-  useEffect(() => {
-    SplashScreen.hideAsync().catch(() => {});
-  }, []);
+function AppShell() {
+  const { resolvedScheme, palette: colors } = useSettings();
+  const isDark = resolvedScheme === 'dark';
 
   const navTheme = {
     ...(isDark ? DarkTheme : DefaultTheme),
@@ -31,59 +26,70 @@ export default function RootLayout() {
     },
   };
 
-  const appTree = (
-    <ErrorBoundary>
-      <ThemeProvider value={navTheme}>
-        <TradesProvider>
-          <StatusBar style={isDark ? 'light' : 'dark'} />
-          <Stack
-            screenOptions={{
-              headerStyle: { backgroundColor: colors.surface },
-              headerTintColor: colors.text,
-              headerShadowVisible: false,
-              contentStyle: { backgroundColor: colors.bg },
-            }}>
-            <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
-            <Stack.Screen
-              name="trade/[id]"
-              options={{
-                title: 'Trade Thesis',
-                headerBackTitle: 'Back',
-              }}
-            />
-            <Stack.Screen
-              name="settings"
-              options={{
-                title: 'Backup & Updates',
-                headerBackTitle: 'Back',
-              }}
-            />
-          </Stack>
-        </TradesProvider>
-      </ThemeProvider>
-    </ErrorBoundary>
+  const inner = (
+    <ThemeProvider value={navTheme}>
+      <TradesProvider>
+        <StatusBar style={isDark ? 'light' : 'dark'} />
+        <Stack
+          screenOptions={{
+            headerStyle: { backgroundColor: colors.surface },
+            headerTintColor: colors.text,
+            headerShadowVisible: false,
+            contentStyle: { backgroundColor: colors.bg },
+          }}>
+          <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
+          <Stack.Screen
+            name="trade/[id]"
+            options={{
+              title: 'Trade Thesis',
+              headerBackTitle: 'Back',
+            }}
+          />
+          <Stack.Screen
+            name="settings"
+            options={{
+              title: 'Settings & Backup',
+              headerBackTitle: 'Back',
+            }}
+          />
+        </Stack>
+      </TradesProvider>
+    </ThemeProvider>
   );
 
-  // On desktop / side-panel web preview, frame as a clean centered phone viewport
   if (Platform.OS === 'web') {
     return (
       <View
         style={[
           styles.webOuter,
-          { backgroundColor: isDark ? '#060A0E' : '#E2E8F0' },
+          { backgroundColor: isDark ? '#060A0E' : '#DCE3EC' },
         ]}>
         <View
           style={[
             styles.webPhoneFrame,
             { backgroundColor: colors.bg, borderColor: colors.border },
           ]}>
-          {appTree}
+          {inner}
         </View>
       </View>
     );
   }
 
-  return appTree;
+  return inner;
+}
+
+export default function RootLayout() {
+  useEffect(() => {
+    SplashScreen.hideAsync().catch(() => {});
+  }, []);
+
+  return (
+    <ErrorBoundary>
+      <SettingsProvider>
+        <AppShell />
+      </SettingsProvider>
+    </ErrorBoundary>
+  );
 }
 
 const styles = StyleSheet.create({

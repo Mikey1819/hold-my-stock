@@ -5,12 +5,14 @@ import { Ionicons } from '@expo/vector-icons';
 
 import { TradeCard } from '@/components/TradeCard';
 import { usePalette } from '@/hooks/use-palette';
+import { useSettings } from '@/hooks/use-settings';
 import { useTrades } from '@/hooks/use-trades';
 import { formatCurrency, formatPercent } from '@/utils/format';
 import { calculatePnl } from '@/utils/pricing';
 
 export default function HistoryScreen() {
   const c = usePalette();
+  const { settings } = useSettings();
   const router = useRouter();
   const { closedTrades } = useTrades();
 
@@ -82,7 +84,9 @@ export default function HistoryScreen() {
                 </Text>
                 <Text style={[styles.statSub, { color: c.textMuted }]}>
                   {stats.totalDollar !== null
-                    ? formatCurrency(stats.totalDollar, true)
+                    ? settings.hideAmounts
+                      ? '•••• (Privacy on)'
+                      : formatCurrency(stats.totalDollar, true)
                     : 'Across all closed'}
                 </Text>
               </View>

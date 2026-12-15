@@ -1,7 +1,8 @@
+import { normalizeUserSettings, type UserSettings } from '../types/settings';
 import type { PriceSource, Trade, TradeNote, TradeStatus } from '../types/trade';
 import { calculatePnl } from './pricing';
 
-export const BACKUP_FORMAT_VERSION = 1;
+export const BACKUP_FORMAT_VERSION = 2;
 export const CURRENT_SCHEMA_VERSION = 2;
 
 export interface HoldMyStockBackup {
@@ -11,6 +12,7 @@ export interface HoldMyStockBackup {
   exportedAt: number;
   trades: Trade[];
   notes: TradeNote[];
+  settings?: UserSettings;
 }
 
 const VALID_PRICE_SOURCES = new Set<PriceSource>([
@@ -25,7 +27,8 @@ const VALID_STATUSES = new Set<TradeStatus>(['open', 'closed']);
 export function serializeBackup(
   trades: Trade[],
   notes: TradeNote[],
-  exportedAt: number = Date.now()
+  exportedAt: number = Date.now(),
+  settings?: UserSettings
 ): string {
   const payload: HoldMyStockBackup = {
     app: 'HoldMyStock',
@@ -34,6 +37,7 @@ export function serializeBackup(
     exportedAt,
     trades,
     notes,
+    ...(settings ? { settings } : {}),
   };
   return JSON.stringify(payload, null, 2);
 }
@@ -183,6 +187,9 @@ export function parseBackupPayload(rawJson: string): HoldMyStockBackup {
     exportedAt: asFiniteNumber(obj.exportedAt) ?? Date.now(),
     trades,
     notes,
+    ...(obj.settings && typeof obj.settings === 'object'
+      ? { settings: normalizeUserSettings(obj.settings) }
+      : {}),
   };
 }
 
