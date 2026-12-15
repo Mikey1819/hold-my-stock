@@ -39,6 +39,7 @@ export interface UserSettings {
   reminderLeadDays: ReminderLeadDays;
   dueSoonWindowDays: DueSoonWindowDays;
   showChartsOnDetail: boolean;
+  showPortfolioAllocation: boolean;
   defaultSort: HoldingsSortMode;
   thesisTags: string[];
   quickTickers: string[];
@@ -57,6 +58,7 @@ export const DEFAULT_USER_SETTINGS: UserSettings = {
   reminderLeadDays: 1,
   dueSoonWindowDays: 14,
   showChartsOnDetail: true,
+  showPortfolioAllocation: true,
   defaultSort: 'sell_date',
   thesisTags: [...DEFAULT_THESIS_TAGS],
   quickTickers: [...DEFAULT_QUICK_TICKERS],
@@ -204,6 +206,10 @@ export function normalizeUserSettings(raw: unknown): UserSettings {
       typeof r.showChartsOnDetail === 'boolean'
         ? r.showChartsOnDetail
         : DEFAULT_USER_SETTINGS.showChartsOnDetail,
+    showPortfolioAllocation:
+      typeof r.showPortfolioAllocation === 'boolean'
+        ? r.showPortfolioAllocation
+        : DEFAULT_USER_SETTINGS.showPortfolioAllocation,
     defaultSort,
     thesisTags,
     quickTickers,

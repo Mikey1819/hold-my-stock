@@ -24,7 +24,9 @@ import {
 } from '../src/utils/backup.ts';
 import {
   computeHistoryAnalytics,
+  computePortfolioAllocation,
   getExitAdherence,
+  pickNextCatalyst,
 } from '../src/utils/analytics.ts';
 import {
   chooseDefaultChartRange,
@@ -985,4 +987,72 @@ test('backup round-trip syncs eventAlerts, prunes expired alerts & clears stale 
   assert.equal(parsed.eventAlerts[0].symbol, 'BRK-B');
   assert.equal(parsed.eventAlerts[0].notificationId, null);
   assert.equal(parsed.eventAlerts[0].eventId, 'earn_BRK-B_future');
+});
+
+test('portfolio allocation aggregates multi-lot weights, supports equal-weight fallback & picks soonest catalyst', () => {
+  const now = Date.UTC(2026, 11, 16, 12, 0, 0);
+  const mkOpen = (id: string, symbol: string, buyPrice: number, shares: number | null): Trade => ({
+    id,
+    symbol,
+    companyName: symbol,
+    buyAt: now - 20 * DAY_MS,
+    buyPrice,
+    marketPriceAtBuy: buyPrice,
+    priceSource: 'auto_daily',
+    shares,
+    buyReason: 'Core holding',
+    thesisTags: ['Long-Term Compounder'],
+    estimatedSellAt: now + 90 * DAY_MS,
+    estimatedSellLabel: '3 months',
+    targetSellPrice: null,
+    exitCondition: null,
+    reminderEnabled: true,
+    reminderId: null,
+    status: 'open',
+    sellAt: null,
+    sellPrice: null,
+    sellReflection: null,
+    createdAt: now - 20 * DAY_MS,
+    updatedAt: now - 20 * DAY_MS,
+  });
+
+  // Two AAPL lots (5 + 5 = 10 sh @ $200 live = $2,000) + NVDA (10 sh @ $100 live = $1,000) -> 66.7% / 33.3%
+  const alloc = computePortfolioAllocation(
+    [mkOpen('t1', 'AAPL', 180, 5), mkOpen('t2', 'AAPL', 190, 5), mkOpen('t3', 'NVDA', 110, 10)],
+    {
+      AAPL: { symbol: 'AAPL', price: 200, previousClose: 198, change: 2, changePercent: 1, marketTime: now, currency: 'USD' },
+      NVDA: { symbol: 'NVDA', price: 100, previousClose: 102, change: -2, changePercent: -2, marketTime: now, currency: 'USD' },
+    }
+  );
+  assert.equal(alloc.hasWeightedShares, true);
+  assert.equal(alloc.totalMarketValue, 3000);
+  assert.equal(alloc.slices.length, 2);
+  assert.equal(alloc.slices[0].symbol, 'AAPL');
+  assert.equal(alloc.slices[0].lotCount, 2);
+  assert.equal(Math.round(alloc.slices[0].weightPct), 67);
+  assert.equal(Math.round(alloc.slices[1].weightPct), 33);
+
+  // Equal-weight fallback when no shares are entered
+  const eqAlloc = computePortfolioAllocation(
+    [mkOpen('t4', 'MSFT', 400, null), mkOpen('t5', 'SPY', 600, null)],
+    {}
+  );
+  assert.equal(eqAlloc.hasWeightedShares, false);
+  assert.equal(eqAlloc.slices[0].weightPct, 50);
+
+  // Soonest catalyst prioritizes beforeEstimatedSell external event over estimated_sell & past events
+  const events: StockEvent[] = [
+    { id: 'past', symbol: 'AAPL', kind: 'earnings', title: 'Old', dateMs: now - 5 * DAY_MS, dateDisplay: 'Dec 11' },
+    { id: 'sell', symbol: 'AAPL', kind: 'estimated_sell', title: 'Sell', dateMs: now + 3 * DAY_MS, dateDisplay: 'Dec 19' },
+    { id: 'later', symbol: 'MSFT', kind: 'earnings', title: 'MSFT Earnings', dateMs: now + 10 * DAY_MS, dateDisplay: 'Dec 26', beforeEstimatedSell: false },
+    { id: 'urgent', symbol: 'NVDA', kind: 'dividend_pay', title: 'NVDA Dividend', dateMs: now + 14 * DAY_MS, dateDisplay: 'Dec 30', beforeEstimatedSell: true },
+  ];
+  const nextCat = pickNextCatalyst(events, now);
+  assert.ok(nextCat);
+  assert.equal(nextCat.event.id, 'urgent');
+  assert.equal(nextCat.daysAway, 14);
+
+  // Settings toggle round-trip
+  const s = normalizeUserSettings({ showPortfolioAllocation: false });
+  assert.equal(s.showPortfolioAllocation, false);
 });

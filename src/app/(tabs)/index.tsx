@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
   FlatList,
@@ -14,12 +14,30 @@ import { useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 
 import { TradeCard } from '@/components/TradeCard';
+import { loadMarketIntelCache } from '@/db/marketCacheRepo';
 import { usePalette } from '@/hooks/use-palette';
 import { useSettings } from '@/hooks/use-settings';
 import { useTrades } from '@/hooks/use-trades';
+import {
+  computePortfolioAllocation,
+  type NextCatalystSummary,
+  pickNextCatalyst,
+} from '@/utils/analytics';
 import { formatCurrency, formatPercent } from '@/utils/format';
-import { formatFreshnessBadge } from '@/utils/marketCache';
+import {
+  buildCachedRadarSnapshot,
+  formatFreshnessBadge,
+} from '@/utils/marketCache';
 import { calculatePnl, getSellCountdown } from '@/utils/pricing';
+
+const ALLOCATION_PALETTE = [
+  '#2DD4BF',
+  '#60A5FA',
+  '#A78BFA',
+  '#FBBF24',
+  '#FB7185',
+  '#34D399',
+] as const;
 
 type FilterMode = 'all' | 'due_soon' | 'green' | 'red' | 'alerts';
 type SortMode = 'sell_date' | 'best_pnl' | 'newest';
@@ -35,6 +53,7 @@ export default function HoldingsScreen() {
   const { settings } = useSettings();
   const router = useRouter();
   const {
+    trades,
     openTrades,
     watchingTrades,
     quotes,
@@ -56,7 +75,26 @@ export default function HoldingsScreen() {
   const [searchText, setSearchText] = useState('');
   const [filterMode, setFilterMode] = useState<FilterMode>('all');
   const [sortOverride, setSortOverride] = useState<SortMode | null>(null);
+  const [nextCatalyst, setNextCatalyst] = useState<NextCatalystSummary | null>(null);
   const sortMode: SortMode = sortOverride ?? settings.defaultSort;
+
+  // Hydrate next upcoming catalyst from offline SQLite/localStorage intel cache (zero extra API calls)
+  useEffect(() => {
+    let active = true;
+    void loadMarketIntelCache().then((cache) => {
+      if (!active) return;
+      const snap = buildCachedRadarSnapshot(trades, cache);
+      setNextCatalyst(pickNextCatalyst(snap.events));
+    });
+    return () => {
+      active = false;
+    };
+  }, [trades]);
+
+  const allocation = useMemo(
+    () => computePortfolioAllocation(openTrades, quotes),
+    [openTrades, quotes]
+  );
 
   const onRefresh = async () => {
     setRefreshing(true);
@@ -369,6 +407,155 @@ export default function HoldingsScreen() {
                   </View>
                 </View>
 
+                {/* Next Upcoming Catalyst Callout (from offline cache -> taps straight to Radar) */}
+                {nextCatalyst && (
+                  <Pressable
+                    onPress={() => router.push('/(tabs)/radar')}
+                    accessibilityLabel={`Next upcoming catalyst: ${nextCatalyst.event.title}`}
+                    style={[
+                      styles.catalystBanner,
+                      {
+                        backgroundColor: nextCatalyst.event.beforeEstimatedSell
+                          ? c.warningBg
+                          : c.surface,
+                        borderColor: nextCatalyst.event.beforeEstimatedSell
+                          ? c.warning
+                          : c.border,
+                      },
+                    ]}>
+                    <Ionicons
+                      name={
+                        nextCatalyst.event.beforeEstimatedSell
+                          ? 'alert-circle'
+                          : 'calendar-outline'
+                      }
+                      size={15}
+                      color={
+                        nextCatalyst.event.beforeEstimatedSell
+                          ? c.warning
+                          : c.accent
+                      }
+                    />
+                    <Text
+                      numberOfLines={1}
+                      style={[
+                        styles.catalystText,
+                        {
+                          color: nextCatalyst.event.beforeEstimatedSell
+                            ? c.warning
+                            : c.text,
+                        },
+                      ]}>
+                      Next catalyst: {nextCatalyst.event.title} ·{' '}
+                      {nextCatalyst.event.dateDisplay} (
+                      {nextCatalyst.daysAway === 0
+                        ? 'Today'
+                        : nextCatalyst.daysAway === 1
+                          ? 'Tomorrow'
+                          : `In ${nextCatalyst.daysAway}d`}
+                      )
+                    </Text>
+                    <Ionicons
+                      name="chevron-forward"
+                      size={14}
+                      color={
+                        nextCatalyst.event.beforeEstimatedSell
+                          ? c.warning
+                          : c.textMuted
+                      }
+                    />
+                  </Pressable>
+                )}
+
+                {/* Portfolio Allocation Bar (tap any slice chip to filter by ticker) */}
+                {settings.showPortfolioAllocation && allocation.slices.length >= 2 && (
+                  <View
+                    style={[
+                      styles.allocCard,
+                      { backgroundColor: c.surface, borderColor: c.border },
+                    ]}>
+                    <View style={styles.allocHeader}>
+                      <Text style={[styles.summaryLabel, { color: c.textSecondary }]}>
+                        {allocation.hasWeightedShares
+                          ? 'PORTFOLIO WEIGHTS'
+                          : 'POSITION MIX (EQUAL)'}
+                      </Text>
+                      {allocation.hasWeightedShares && (
+                        <Text style={[styles.allocTotal, { color: c.text }]}>
+                          {settings.hideAmounts
+                            ? 'Value ••••'
+                            : formatCurrency(allocation.totalMarketValue)}
+                        </Text>
+                      )}
+                    </View>
+
+                    <View
+                      style={[
+                        styles.allocTrack,
+                        { backgroundColor: c.surfaceAlt },
+                      ]}>
+                      {allocation.slices.map((sl, idx) => (
+                        <View
+                          key={sl.symbol}
+                          style={{
+                            flex: Math.max(sl.weightPct, 3),
+                            height: '100%',
+                            backgroundColor:
+                              idx === 0
+                                ? c.accent
+                                : ALLOCATION_PALETTE[idx % ALLOCATION_PALETTE.length],
+                            marginLeft: idx === 0 ? 0 : 2,
+                          }}
+                        />
+                      ))}
+                    </View>
+
+                    <View style={styles.allocLegend}>
+                      {allocation.slices.slice(0, 6).map((sl, idx) => {
+                        const dotColor =
+                          idx === 0
+                            ? c.accent
+                            : ALLOCATION_PALETTE[idx % ALLOCATION_PALETTE.length];
+                        const isFiltered =
+                          searchText.trim().toUpperCase() === sl.symbol;
+                        return (
+                          <Pressable
+                            key={sl.symbol}
+                            onPress={() =>
+                              setSearchText(isFiltered ? '' : sl.symbol)
+                            }
+                            style={[
+                              styles.allocChip,
+                              {
+                                backgroundColor: isFiltered
+                                  ? c.accentSoft
+                                  : c.surfaceAlt,
+                                borderColor: isFiltered ? c.accent : c.border,
+                              },
+                            ]}>
+                            <View
+                              style={[
+                                styles.allocDot,
+                                { backgroundColor: dotColor },
+                              ]}
+                            />
+                            <Text
+                              style={[
+                                styles.allocChipText,
+                                { color: isFiltered ? c.accent : c.text },
+                              ]}>
+                              {sl.symbol}{' '}
+                              <Text style={{ color: c.textSecondary }}>
+                                {sl.weightPct.toFixed(0)}%
+                              </Text>
+                            </Text>
+                          </Pressable>
+                        );
+                      })}
+                    </View>
+                  </View>
+                )}
+
                 {/* Search & Sort row */}
                 <View style={styles.searchRow}>
                   <View
@@ -644,6 +831,67 @@ const styles = StyleSheet.create({
   },
   summarySub: {
     fontSize: 12,
+    fontVariant: ['tabular-nums'],
+  },
+  catalystBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 7,
+    paddingHorizontal: 11,
+    paddingVertical: 9,
+    borderRadius: 11,
+    borderWidth: 1,
+  },
+  catalystText: {
+    flex: 1,
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  allocCard: {
+    borderRadius: 14,
+    borderWidth: 1,
+    padding: 12,
+    gap: 9,
+  },
+  allocHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  allocTotal: {
+    fontSize: 12,
+    fontWeight: '800',
+    fontVariant: ['tabular-nums'],
+  },
+  allocTrack: {
+    height: 8,
+    borderRadius: 999,
+    flexDirection: 'row',
+    overflow: 'hidden',
+  },
+  allocLegend: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 6,
+  },
+  allocChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 999,
+    borderWidth: 1,
+  },
+  allocDot: {
+    width: 7,
+    height: 7,
+    borderRadius: 4,
+  },
+  allocChipText: {
+    fontSize: 11,
+    fontWeight: '700',
     fontVariant: ['tabular-nums'],
   },
   searchRow: {

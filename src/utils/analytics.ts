@@ -1,4 +1,4 @@
-import type { Trade } from '../types/trade';
+import type { QuoteSnapshot, StockEvent, Trade } from '../types/trade';
 import { calculatePnl, getDaysHeld } from './pricing';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -216,4 +216,134 @@ export function computeHistoryAnalytics(closedTrades: Trade[]): HistoryAnalytics
     targetsSet,
     targetsHit,
   };
+}
+
+export interface AllocationSlice {
+  symbol: string;
+  marketValue: number;
+  costBasis: number;
+  weightPct: number;
+  pnlPct: number;
+  lotCount: number;
+}
+
+export interface PortfolioAllocation {
+  totalMarketValue: number;
+  totalCostBasis: number;
+  hasWeightedShares: boolean;
+  slices: AllocationSlice[];
+}
+
+/**
+ * Computes portfolio position weights across open holdings, aggregating multiple lots
+ * of the same ticker and falling back cleanly to equal weighting when shares are unset.
+ */
+export function computePortfolioAllocation(
+  openTrades: Trade[],
+  quotes: Record<string, QuoteSnapshot>
+): PortfolioAllocation {
+  const active = openTrades.filter((t) => t.status === 'open');
+  if (active.length === 0) {
+    return {
+      totalMarketValue: 0,
+      totalCostBasis: 0,
+      hasWeightedShares: false,
+      slices: [],
+    };
+  }
+
+  const bySymbol = new Map<
+    string,
+    {
+      marketValue: number;
+      costBasis: number;
+      lotCount: number;
+      pctSum: number;
+      hasShares: boolean;
+    }
+  >();
+
+  let totalMarketValue = 0;
+  let totalCostBasis = 0;
+
+  for (const t of active) {
+    const sym = t.symbol.toUpperCase();
+    const q = quotes[sym];
+    const currentPrice = q?.price ?? t.buyPrice;
+    const pnl = calculatePnl(t.buyPrice, currentPrice, t.shares);
+    const prev = bySymbol.get(sym) ?? {
+      marketValue: 0,
+      costBasis: 0,
+      lotCount: 0,
+      pctSum: 0,
+      hasShares: false,
+    };
+
+    prev.lotCount += 1;
+    prev.pctSum += pnl.changePercent;
+    if (pnl.currentValue !== null && pnl.costBasis !== null) {
+      prev.marketValue += pnl.currentValue;
+      prev.costBasis += pnl.costBasis;
+      prev.hasShares = true;
+      totalMarketValue += pnl.currentValue;
+      totalCostBasis += pnl.costBasis;
+    }
+    bySymbol.set(sym, prev);
+  }
+
+  const hasWeightedShares = totalMarketValue > 0;
+  const totalLots = active.length;
+
+  const slices: AllocationSlice[] = Array.from(bySymbol.entries())
+    .map(([symbol, entry]) => {
+      const weightPct = hasWeightedShares
+        ? (entry.marketValue / totalMarketValue) * 100
+        : (entry.lotCount / totalLots) * 100;
+      const pnlPct =
+        entry.hasShares && entry.costBasis > 0
+          ? ((entry.marketValue - entry.costBasis) / entry.costBasis) * 100
+          : entry.pctSum / entry.lotCount;
+      return {
+        symbol,
+        marketValue: entry.marketValue,
+        costBasis: entry.costBasis,
+        weightPct,
+        pnlPct,
+        lotCount: entry.lotCount,
+      };
+    })
+    .filter((s) => !hasWeightedShares || s.marketValue > 0)
+    .sort((a, b) => b.weightPct - a.weightPct || a.symbol.localeCompare(b.symbol));
+
+  return {
+    totalMarketValue,
+    totalCostBasis,
+    hasWeightedShares,
+    slices,
+  };
+}
+
+export interface NextCatalystSummary {
+  event: StockEvent;
+  daysAway: number;
+}
+
+/**
+ * Picks the soonest upcoming external catalyst (earnings/dividend), prioritizing
+ * catalysts that occur before a holding's planned sell date.
+ */
+export function pickNextCatalyst(
+  events: StockEvent[],
+  nowMs: number = Date.now()
+): NextCatalystSummary | null {
+  const upcoming = events
+    .filter((e) => e.kind !== 'estimated_sell' && e.dateMs >= nowMs - DAY_MS)
+    .sort((a, b) => a.dateMs - b.dateMs);
+
+  if (upcoming.length === 0) return null;
+
+  const beforeSell = upcoming.find((e) => e.beforeEstimatedSell);
+  const chosen = beforeSell ?? upcoming[0];
+  const daysAway = Math.max(0, Math.ceil((chosen.dateMs - nowMs) / DAY_MS));
+  return { event: chosen, daysAway };
 }

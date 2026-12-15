@@ -57,6 +57,7 @@ interface UserSettings {
   reminderLeadDays: 0 | 1 | 3 | 7; // same day, 1d, 3d, 1w before estimated sell date
   dueSoonWindowDays: 7 | 14 | 30; // countdown "Due soon" warning threshold
   showChartsOnDetail: boolean; // show/hide interactive SVG price chart on Trade Detail
+  showPortfolioAllocation: boolean; // show/hide portfolio weights bar on Holdings
   defaultSort: 'sell_date' | 'best_pnl' | 'newest';
   thesisTags: string[];
   quickTickers: string[]; // up to 12 normalized US tickers for 1-tap Log Buy chips

@@ -504,6 +504,24 @@ export default function SettingsScreen() {
             accessibilityLabel="Show Price Chart on Trade Detail"
           />
         </View>
+
+        <View style={[styles.switchRow, { borderTopColor: c.border }]}>
+          <View style={{ flex: 1 }}>
+            <Text style={[styles.switchTitle, { color: c.text }]}>
+              Show Portfolio Weights Bar
+            </Text>
+            <Text style={[styles.switchSub, { color: c.textSecondary }]}>
+              Shows position allocation breakdown & tap-to-filter pills on Holdings
+            </Text>
+          </View>
+          <AppSwitch
+            value={settings.showPortfolioAllocation}
+            onValueChange={(v) =>
+              void updateSettings({ showPortfolioAllocation: v })
+            }
+            accessibilityLabel="Show Portfolio Weights Bar"
+          />
+        </View>
       </View>
 
       {/* 2. Trading & Reminder Defaults */}
