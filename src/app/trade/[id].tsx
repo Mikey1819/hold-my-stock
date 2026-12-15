@@ -27,6 +27,11 @@ import {
   type SavedEventAlert,
   saveEventAlert,
 } from '@/db/eventAlertsRepo';
+import {
+  loadMarketIntelCache,
+  saveCachedQuotes,
+  saveMarketIntelCache,
+} from '@/db/marketCacheRepo';
 import { addTradeNote, deleteTradeNote, listTradeNotes } from '@/db/tradesRepo';
 import { usePalette } from '@/hooks/use-palette';
 import { useSettings } from '@/hooks/use-settings';
@@ -52,6 +57,7 @@ import {
   formatPercent,
   formatRelativeTime,
 } from '@/utils/format';
+import { formatFreshnessBadge } from '@/utils/marketCache';
 import {
   addMonths,
   calculateAveragedPosition,
@@ -87,6 +93,9 @@ export default function TradeDetailScreen() {
   const [loadingIntel, setLoadingIntel] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [refreshNonce, setRefreshNonce] = useState(0);
+  const [intelUpdatedAt, setIntelUpdatedAt] = useState<number | null>(null);
+  const [intelFromCache, setIntelFromCache] = useState(false);
+  const [intelOffline, setIntelOffline] = useState(false);
   const [savedAlerts, setSavedAlerts] = useState<Record<string, SavedEventAlert>>({});
 
   useEffect(() => {
@@ -140,6 +149,35 @@ export default function TradeDetailScreen() {
   const loadStockDetails = useCallback(
     async (force = false) => {
       if (!trade) return;
+      const sym = trade.symbol.toUpperCase();
+
+      // Hydrate offline cached events & news immediately
+      const cachedIntel = await loadMarketIntelCache();
+      const cachedEv = cachedIntel.eventsBySymbol[sym];
+      const cachedNews = cachedIntel.newsBySymbol[sym];
+      if (cachedEv || cachedNews) {
+        setEvents(
+          buildUnifiedEventsForTrades([trade], {
+            [sym]: cachedEv?.items ?? [],
+          })
+        );
+        if (cachedNews?.items.length) {
+          setNews(cachedNews.items.slice(0, 6));
+        }
+        const latestCachedAt = Math.max(
+          cachedEv?.updatedAt ?? 0,
+          cachedNews?.updatedAt ?? 0
+        );
+        if (latestCachedAt > 0) {
+          setIntelUpdatedAt(latestCachedAt);
+          setIntelFromCache(true);
+        }
+      } else {
+        setEvents((prev) =>
+          prev.length > 0 ? prev : buildUnifiedEventsForTrades([trade], {})
+        );
+      }
+
       if (!force) setLoadingIntel(true);
       try {
         const [notesList, quoteRes, extEvents, stockNews] = await Promise.all([
@@ -152,13 +190,30 @@ export default function TradeDetailScreen() {
         ]);
 
         setNotes(notesList);
-        if (quoteRes) setLiveQuote(quoteRes);
+        if (quoteRes) {
+          setLiveQuote(quoteRes);
+          void saveCachedQuotes({ [quoteRes.symbol]: quoteRes });
+        }
 
-        const unified = buildUnifiedEventsForTrades([trade], {
-          [trade.symbol]: extEvents,
-        });
-        setEvents(unified);
-        setNews(stockNews);
+        const hasFreshIntel = extEvents.length > 0 || stockNews.length > 0;
+        if (hasFreshIntel) {
+          const merged = await saveMarketIntelCache(
+            { [sym]: extEvents },
+            { [sym]: stockNews }
+          );
+          setEvents(
+            buildUnifiedEventsForTrades([trade], {
+              [sym]: merged.eventsBySymbol[sym]?.items ?? extEvents,
+            })
+          );
+          setNews((merged.newsBySymbol[sym]?.items ?? stockNews).slice(0, 6));
+          setIntelUpdatedAt(Date.now());
+          setIntelFromCache(false);
+          setIntelOffline(false);
+        } else {
+          setIntelOffline(true);
+          setIntelFromCache(true);
+        }
       } finally {
         setLoadingIntel(false);
         setRefreshing(false);
@@ -940,7 +995,37 @@ export default function TradeDetailScreen() {
             <Text style={[styles.intelHeading, { color: c.text }]}>
               Upcoming Events for {trade.symbol}
             </Text>
-            {loadingIntel && <ActivityIndicator size="small" color={c.accent} />}
+            <Pressable
+              onPress={() => {
+                setRefreshing(true);
+                setRefreshNonce((n) => n + 1);
+                void loadStockDetails(true);
+              }}
+              disabled={loadingIntel || refreshing}
+              style={[
+                styles.intelFreshPill,
+                { backgroundColor: c.surface, borderColor: c.border },
+              ]}>
+              {loadingIntel || refreshing ? (
+                <ActivityIndicator size="small" color={c.accent} />
+              ) : (
+                <Ionicons name="refresh-outline" size={12} color={c.accent} />
+              )}
+              <Text
+                style={[
+                  styles.intelFreshText,
+                  { color: intelOffline ? c.warning : c.textSecondary },
+                ]}>
+                {
+                  formatFreshnessBadge({
+                    updatedAt: intelUpdatedAt,
+                    fromCache: intelFromCache,
+                    refreshing: loadingIntel || refreshing,
+                    offlineError: intelOffline,
+                  }).label
+                }
+              </Text>
+            </Pressable>
           </View>
 
           {events.length > 0 ? (
@@ -2025,5 +2110,18 @@ const styles = StyleSheet.create({
     fontSize: 15,
     fontWeight: '800',
     fontVariant: ['tabular-nums'],
+  },
+  intelFreshPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 999,
+    borderWidth: 1,
+  },
+  intelFreshText: {
+    fontSize: 10,
+    fontWeight: '700',
   },
 });

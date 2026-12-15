@@ -28,6 +28,15 @@ import {
   computeHoldProgress,
 } from '../src/utils/chartSeries.ts';
 import {
+  buildCachedRadarSnapshot,
+  emptyMarketIntelCache,
+  emptyQuotesBundle,
+  formatFreshnessBadge,
+  mergeIntelCache,
+  mergeQuotesCache,
+  normalizeQuotesCache,
+} from '../src/utils/marketCache.ts';
+import {
   addMonths,
   calculateAveragedPosition,
   calculatePnl,
@@ -544,4 +553,174 @@ test('smart reminder fire date respects lead days, preferred hour, and past-date
   assert.equal(s.reminderLeadDays, 7);
   assert.equal(s.dueSoonWindowDays, 30);
   assert.equal(s.showChartsOnDetail, false);
+});
+
+test('offline quotes cache merges partial refreshes and prunes stale entries', () => {
+  const now = Date.UTC(2026, 11, 16, 10, 0, 0);
+  const seeded = {
+    quotes: {
+      AAPL: {
+        symbol: 'AAPL',
+        companyName: 'Apple Inc.',
+        price: 310.5,
+        previousClose: 308.0,
+        change: 2.5,
+        changePercent: 0.81,
+        marketTime: now - 10 * 60 * 1000,
+        currency: 'USD',
+      },
+      OLD: {
+        symbol: 'OLD',
+        companyName: 'Expired Co.',
+        price: 12.0,
+        previousClose: 12.0,
+        change: 0,
+        changePercent: 0,
+        marketTime: now - 20 * DAY_MS,
+        currency: 'USD',
+      },
+    },
+    savedAtBySymbol: {
+      AAPL: now - 10 * 60 * 1000,
+      OLD: now - 20 * DAY_MS,
+    },
+    updatedAt: now - 10 * 60 * 1000,
+  };
+
+  // Partial refresh updates NVDA while retaining AAPL and dropping 20-day-old OLD
+  const updated = mergeQuotesCache(
+    normalizeQuotesCache(seeded, now),
+    {
+      NVDA: {
+        symbol: 'NVDA',
+        companyName: 'NVIDIA Corp.',
+        price: 145.25,
+        previousClose: 142.0,
+        change: 3.25,
+        changePercent: 2.29,
+        marketTime: now,
+        currency: 'USD',
+      },
+    },
+    now
+  );
+
+  assert.equal(updated.quotes.AAPL.price, 310.5);
+  assert.equal(updated.quotes.NVDA.price, 145.25);
+  assert.equal(updated.quotes.OLD, undefined);
+  assert.equal(updated.updatedAt, now);
+  assert.equal(emptyQuotesBundle().updatedAt, null);
+});
+
+test('offline intel cache preserves cached Radar events/news on empty refresh and formats freshness badges', () => {
+  const now = Date.UTC(2026, 11, 16, 10, 0, 0);
+  const trade: Trade = {
+    id: 'trd_cache_aapl',
+    symbol: 'AAPL',
+    companyName: 'Apple Inc.',
+    buyAt: now - 15 * DAY_MS,
+    buyPrice: 300,
+    marketPriceAtBuy: 300,
+    priceSource: 'auto_daily',
+    shares: 5,
+    buyReason: 'Services margin compounding.',
+    thesisTags: ['Long-Term Compounder'],
+    estimatedSellAt: now + 90 * DAY_MS,
+    estimatedSellLabel: '3 months',
+    targetSellPrice: 350,
+    exitCondition: null,
+    reminderEnabled: true,
+    reminderId: null,
+    status: 'open',
+    sellAt: null,
+    sellPrice: null,
+    sellReflection: null,
+    createdAt: now - 15 * DAY_MS,
+    updatedAt: now - 15 * DAY_MS,
+  };
+
+  const cached1 = mergeIntelCache(
+    emptyMarketIntelCache(),
+    {
+      AAPL: [
+        {
+          id: 'earn_AAPL_future',
+          symbol: 'AAPL',
+          kind: 'earnings',
+          title: 'AAPL Earnings Report',
+          dateMs: now + 30 * DAY_MS,
+          dateDisplay: 'Jan 15, 2027',
+          subtitle: 'Est. EPS $2.94',
+        },
+        {
+          id: 'earn_AAPL_expired',
+          symbol: 'AAPL',
+          kind: 'earnings',
+          title: 'Old Earnings',
+          dateMs: now - 5 * DAY_MS,
+          dateDisplay: 'Dec 11, 2026',
+          subtitle: 'Expired',
+        },
+      ],
+    },
+    {
+      AAPL: [
+        {
+          id: 'news_1',
+          symbol: 'AAPL',
+          title: 'Apple Services hits new milestone',
+          summary: 'Strong Q4 growth.',
+          link: 'https://finance.yahoo.com/news/aapl-1',
+          publisher: 'Reuters',
+          publishedAt: now - 3600 * 1000,
+        },
+      ],
+    },
+    now - 10 * 60 * 1000
+  );
+
+  // Subsequent offline/throttled refresh returns empty arrays — cached items must survive!
+  const cached2 = mergeIntelCache(
+    cached1,
+    { AAPL: [] },
+    { AAPL: [] },
+    now
+  );
+
+  const snap = buildCachedRadarSnapshot([trade], cached2, now);
+  assert.equal(snap.hasCachedIntel, true);
+  assert.equal(snap.news.length, 1);
+  assert.equal(snap.events.length, 2); // 1 planned sell + 1 non-expired earnings
+  const earnEv = snap.events.find((e) => e.kind === 'earnings');
+  assert.ok(earnEv);
+  assert.equal(earnEv.beforeEstimatedSell, true);
+
+  // Freshness badges
+  const liveBadge = formatFreshnessBadge({
+    updatedAt: now - 20 * 1000,
+    fromCache: false,
+    refreshing: false,
+    nowMs: now,
+  });
+  assert.equal(liveBadge.tone, 'live');
+  assert.match(liveBadge.label, /Live · just now/);
+
+  const syncingBadge = formatFreshnessBadge({
+    updatedAt: now - 8 * 60 * 1000,
+    fromCache: true,
+    refreshing: true,
+    nowMs: now,
+  });
+  assert.equal(syncingBadge.tone, 'syncing');
+  assert.match(syncingBadge.label, /Updating · cached 8m ago/);
+
+  const offlineBadge = formatFreshnessBadge({
+    updatedAt: now - 15 * 60 * 1000,
+    fromCache: true,
+    refreshing: false,
+    offlineError: true,
+    nowMs: now,
+  });
+  assert.equal(offlineBadge.tone, 'offline');
+  assert.match(offlineBadge.label, /Offline cache · 15m ago/);
 });

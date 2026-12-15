@@ -18,6 +18,7 @@ import { usePalette } from '@/hooks/use-palette';
 import { useSettings } from '@/hooks/use-settings';
 import { useTrades } from '@/hooks/use-trades';
 import { formatCurrency, formatPercent } from '@/utils/format';
+import { formatFreshnessBadge } from '@/utils/marketCache';
 import { calculatePnl, getSellCountdown } from '@/utils/pricing';
 
 type FilterMode = 'all' | 'due_soon' | 'green' | 'red' | 'alerts';
@@ -37,6 +38,9 @@ export default function HoldingsScreen() {
     openTrades,
     watchingTrades,
     quotes,
+    quotesUpdatedAt,
+    quotesFromCache,
+    quotesOffline,
     loading,
     quotesLoading,
     lastDeleted,
@@ -174,6 +178,18 @@ export default function HoldingsScreen() {
   }, [openTrades, quotes, searchText, filterMode, sortMode, settings.dueSoonWindowDays]);
 
   const activeList = viewMode === 'watchlist' ? watchingTrades : visibleTrades;
+  const freshness = formatFreshnessBadge({
+    updatedAt: quotesUpdatedAt,
+    fromCache: quotesFromCache,
+    refreshing: quotesLoading || refreshing,
+    offlineError: quotesOffline,
+  });
+  const freshnessDotColor =
+    freshness.tone === 'live'
+      ? c.profit
+      : freshness.tone === 'syncing'
+        ? c.accent
+        : c.warning;
 
   if (loading) {
     return (
@@ -247,13 +263,46 @@ export default function HoldingsScreen() {
               </Pressable>
             </View>
 
+            {(openTrades.length > 0 || watchingTrades.length > 0) && (
+              <View style={styles.metaBar}>
+                <Text
+                  numberOfLines={1}
+                  style={[styles.greetingText, { color: c.textSecondary, flex: 1 }]}>
+                  {settings.displayName
+                    ? `${settings.displayName}’s thesis ledger`
+                    : 'US stock thesis ledger'}
+                </Text>
+                <Pressable
+                  onPress={() => void onRefresh()}
+                  disabled={refreshing || quotesLoading}
+                  accessibilityLabel="Refresh market quotes"
+                  style={[
+                    styles.freshnessPill,
+                    { backgroundColor: c.surface, borderColor: c.border },
+                  ]}>
+                  <View
+                    style={[
+                      styles.freshnessDot,
+                      { backgroundColor: freshnessDotColor },
+                    ]}
+                  />
+                  <Text
+                    style={[
+                      styles.freshnessText,
+                      {
+                        color:
+                          freshness.tone === 'offline' ? c.warning : c.textSecondary,
+                      },
+                    ]}>
+                    {freshness.label}
+                  </Text>
+                  <Ionicons name="refresh-outline" size={12} color={c.accent} />
+                </Pressable>
+              </View>
+            )}
+
             {viewMode === 'holdings' && openTrades.length > 0 && (
               <>
-                {settings.displayName ? (
-                  <Text style={[styles.greetingText, { color: c.textSecondary }]}>
-                    {settings.displayName}’s thesis ledger
-                  </Text>
-                ) : null}
                 {/* Summary cards */}
                 <View style={styles.summaryGrid}>
                   <View
@@ -543,8 +592,32 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     gap: 10,
   },
+  metaBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
   greetingText: {
-    fontSize: 13,
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  freshnessPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 9,
+    paddingVertical: 4,
+    borderRadius: 999,
+    borderWidth: 1,
+  },
+  freshnessDot: {
+    width: 6,
+    height: 6,
+    borderRadius: 3,
+  },
+  freshnessText: {
+    fontSize: 11,
     fontWeight: '700',
   },
   summaryCard: {

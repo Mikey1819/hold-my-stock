@@ -383,12 +383,22 @@ export async function fetchRadarBundle(
   symbols: string[];
   events: StockEvent[];
   news: StockNewsItem[];
+  externalBySymbol: Record<string, StockEvent[]>;
+  newsBySymbol: Record<string, StockNewsItem[]>;
+  hasLiveData: boolean;
 }> {
   const tracked = getTrackedTradesForRadar(trades);
   const symbols = Array.from(new Set(tracked.map((t) => t.symbol.toUpperCase()))).sort();
 
   if (symbols.length === 0) {
-    return { symbols: [], events: [], news: [] };
+    return {
+      symbols: [],
+      events: [],
+      news: [],
+      externalBySymbol: {},
+      newsBySymbol: {},
+      hasLiveData: false,
+    };
   }
 
   // Fetch RSS news in parallel, while pacing Nasdaq calendar requests per symbol
@@ -397,9 +407,12 @@ export async function fetchRadarBundle(
   );
 
   const externalBySymbol: Record<string, StockEvent[]> = {};
+  let hasLiveEvents = false;
   for (const sym of symbols) {
     try {
-      externalBySymbol[sym] = await fetchStockUpcomingEvents(sym, forceRefresh);
+      const symEvents = await fetchStockUpcomingEvents(sym, forceRefresh);
+      externalBySymbol[sym] = symEvents;
+      if (symEvents.length > 0) hasLiveEvents = true;
     } catch {
       externalBySymbol[sym] = [];
     }
@@ -407,11 +420,13 @@ export async function fetchRadarBundle(
 
   const newsSettled = await newsPromise;
 
+  const newsBySymbol: Record<string, StockNewsItem[]> = {};
   const allNews: StockNewsItem[] = [];
   const seenLinks = new Set<string>();
   symbols.forEach((sym, i) => {
     const res = newsSettled[i];
     if (res.status === 'fulfilled') {
+      newsBySymbol[sym] = res.value;
       for (const item of res.value) {
         const key = `${item.symbol}::${item.link}`;
         if (!seenLinks.has(key)) {
@@ -419,6 +434,8 @@ export async function fetchRadarBundle(
           allNews.push(item);
         }
       }
+    } else {
+      newsBySymbol[sym] = [];
     }
   });
 
@@ -428,5 +445,8 @@ export async function fetchRadarBundle(
     symbols,
     events: buildUnifiedEventsForTrades(tracked, externalBySymbol),
     news: allNews,
+    externalBySymbol,
+    newsBySymbol,
+    hasLiveData: hasLiveEvents || allNews.length > 0,
   };
 }

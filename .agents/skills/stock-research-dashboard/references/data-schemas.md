@@ -3,10 +3,10 @@
 ## 1. SQLite Database (`holdmystock.db`)
 
 - **Native:** `src/db/client.ts` via `expo-sqlite` (`openDatabaseAsync('holdmystock.db')`), WAL mode + foreign keys enabled.
-- **Web preview:** `src/db/client.web.ts` stubs native SQLite (no `expo-sqlite` import) and `tradesRepo.ts` / `settingsRepo.ts` / `eventAlertsRepo.ts` fall back to `localStorage` keys (`holdmystock_trades_v1`, `holdmystock_notes_v1`, `holdmystock_user_settings_v1`, `holdmystock_event_reminders_v1`, `holdmystock_safe_copy_v1`).
+- **Web preview:** `src/db/client.web.ts` stubs native SQLite (no `expo-sqlite` import) and `tradesRepo.ts` / `settingsRepo.ts` / `eventAlertsRepo.ts` / `marketCacheRepo.ts` fall back to `localStorage` keys (`holdmystock_trades_v1`, `holdmystock_notes_v1`, `holdmystock_user_settings_v1`, `holdmystock_event_reminders_v1`, `holdmystock_quotes_cache_v1`, `holdmystock_intel_cache_v1`, `holdmystock_safe_copy_v1`).
 - **Schema version:** Tracked via `PRAGMA user_version` (`CURRENT_SCHEMA_VERSION = 2` in `src/utils/backup.ts`).
   - **v1:** `trades`, `trade_notes`, indexes (`idx_trades_status`, `idx_trades_symbol`, `idx_trades_sell_at`, `idx_trade_notes_trade`).
-  - **v2:** `app_meta (key TEXT PK, value TEXT, updated_at INTEGER)` storing `schema_migrated_v2`, `user_settings_v1`, and `event_reminders_v1`.
+  - **v2:** `app_meta (key TEXT PK, value TEXT, updated_at INTEGER)` storing `schema_migrated_v2`, `user_settings_v1`, `event_reminders_v1`, `market_quotes_cache_v1`, and `market_intel_cache_v1`.
   - **Migration rule:** Future upgrades (`v3+`) must ONLY use `CREATE TABLE IF NOT EXISTS` / `ALTER TABLE ... ADD COLUMN` inside `runMigrations()` and increment `CURRENT_SCHEMA_VERSION`. Never drop or truncate user tables.
 
 ### `trades` Table Columns (`src/types/trade.ts` ↔ `src/db/tradesRepo.ts`)

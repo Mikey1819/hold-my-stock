@@ -21,6 +21,7 @@ import {
   type SavedEventAlert,
   saveEventAlert,
 } from '@/db/eventAlertsRepo';
+import { loadMarketIntelCache, saveMarketIntelCache } from '@/db/marketCacheRepo';
 import { usePalette } from '@/hooks/use-palette';
 import { useSettings } from '@/hooks/use-settings';
 import { useTrades } from '@/hooks/use-trades';
@@ -31,6 +32,7 @@ import {
 } from '@/services/newsAndEvents';
 import { cancelReminder, scheduleEventReminder } from '@/services/notifications';
 import type { StockEvent, StockNewsItem } from '@/types/trade';
+import { buildCachedRadarSnapshot, formatFreshnessBadge } from '@/utils/marketCache';
 
 export default function RadarScreen() {
   const c = usePalette();
@@ -61,6 +63,9 @@ export default function RadarScreen() {
   const [selectedSymbol, setSelectedSymbol] = useState<string>('ALL');
   const [loading, setLoading] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
+  const [intelUpdatedAt, setIntelUpdatedAt] = useState<number | null>(null);
+  const [intelFromCache, setIntelFromCache] = useState(false);
+  const [intelOffline, setIntelOffline] = useState(false);
   const [savedAlerts, setSavedAlerts] = useState<Record<string, SavedEventAlert>>({});
 
   useEffect(() => {
@@ -73,19 +78,51 @@ export default function RadarScreen() {
         setSymbols([]);
         setEvents([]);
         setNews([]);
+        setIntelUpdatedAt(null);
+        setIntelFromCache(false);
+        setIntelOffline(false);
         return;
       }
-      // Show tracked symbols & planned sell dates immediately while live intel loads
+
+      // 1. Hydrate instantaneously from offline SQLite/localStorage cache
       setSymbols(initialSymbols);
-      setEvents((prev) =>
-        prev.length > 0 ? prev : buildUnifiedEventsForTrades(trackedTrades, {})
-      );
+      const cached = await loadMarketIntelCache();
+      const cachedSnap = buildCachedRadarSnapshot(trackedTrades, cached);
+      if (cachedSnap.hasCachedIntel) {
+        setEvents(cachedSnap.events);
+        setNews(cachedSnap.news);
+        setIntelUpdatedAt(cachedSnap.updatedAt);
+        setIntelFromCache(true);
+      } else {
+        setEvents((prev) =>
+          prev.length > 0 ? prev : buildUnifiedEventsForTrades(trackedTrades, {})
+        );
+      }
+
+      // 2. Refresh live Yahoo RSS & Nasdaq earnings/dividends in background
       if (!force) setLoading(true);
       try {
         const bundle = await fetchRadarBundle(trackedTrades, force);
-        setSymbols(bundle.symbols);
-        setEvents(bundle.events);
-        setNews(bundle.news);
+        if (bundle.hasLiveData) {
+          const mergedCache = await saveMarketIntelCache(
+            bundle.externalBySymbol,
+            bundle.newsBySymbol
+          );
+          const hydrated = buildCachedRadarSnapshot(trackedTrades, mergedCache);
+          setSymbols(hydrated.symbols);
+          setEvents(hydrated.events);
+          setNews(hydrated.news);
+          setIntelUpdatedAt(Date.now());
+          setIntelFromCache(false);
+          setIntelOffline(false);
+        } else {
+          // Offline or throttled — preserve cached snapshot cleanly
+          setIntelOffline(true);
+          setIntelFromCache(true);
+        }
+      } catch {
+        setIntelOffline(true);
+        setIntelFromCache(true);
       } finally {
         setLoading(false);
         setRefreshing(false);
@@ -164,7 +201,20 @@ export default function RadarScreen() {
   };
 
   if (trackedTrades.length === 0) {
-    return (
+    const freshness = formatFreshnessBadge({
+    updatedAt: intelUpdatedAt,
+    fromCache: intelFromCache,
+    refreshing: loading || refreshing,
+    offlineError: intelOffline,
+  });
+  const freshnessDotColor =
+    freshness.tone === 'live'
+      ? c.profit
+      : freshness.tone === 'syncing'
+        ? c.accent
+        : c.warning;
+
+  return (
       <View style={[styles.emptyWrap, { backgroundColor: c.bg }]}>
         <View
           style={[
@@ -193,6 +243,19 @@ export default function RadarScreen() {
       </View>
     );
   }
+
+  const freshness = formatFreshnessBadge({
+    updatedAt: intelUpdatedAt,
+    fromCache: intelFromCache,
+    refreshing: loading || refreshing,
+    offlineError: intelOffline,
+  });
+  const freshnessDotColor =
+    freshness.tone === 'live'
+      ? c.profit
+      : freshness.tone === 'syncing'
+        ? c.accent
+        : c.warning;
 
   return (
     <ScrollView
@@ -237,7 +300,20 @@ export default function RadarScreen() {
 
         {symbols.map((sym) => {
           const active = selectedSymbol === sym;
-          return (
+          const freshness = formatFreshnessBadge({
+    updatedAt: intelUpdatedAt,
+    fromCache: intelFromCache,
+    refreshing: loading || refreshing,
+    offlineError: intelOffline,
+  });
+  const freshnessDotColor =
+    freshness.tone === 'live'
+      ? c.profit
+      : freshness.tone === 'syncing'
+        ? c.accent
+        : c.warning;
+
+  return (
             <Pressable
               key={sym}
               onPress={() => setSelectedSymbol(sym)}
@@ -260,14 +336,50 @@ export default function RadarScreen() {
         })}
       </ScrollView>
 
-      {loading && (
-        <View style={styles.inlineLoading}>
-          <ActivityIndicator size="small" color={c.accent} />
-          <Text style={[styles.loadingText, { color: c.textSecondary }]}>
-            Scanning earnings, dividends & latest headlines...
+      {/* Offline-first cache freshness & 1-tap refresh row */}
+      <View style={styles.statusRow}>
+        <View
+          style={[
+            styles.freshnessPill,
+            { backgroundColor: c.surface, borderColor: c.border },
+          ]}>
+          {loading || refreshing ? (
+            <ActivityIndicator size="small" color={c.accent} />
+          ) : (
+            <View
+              style={[
+                styles.freshnessDot,
+                { backgroundColor: freshnessDotColor },
+              ]}
+            />
+          )}
+          <Text
+            style={[
+              styles.freshnessText,
+              {
+                color:
+                  freshness.tone === 'offline' ? c.warning : c.textSecondary,
+              },
+            ]}>
+            {freshness.label}
           </Text>
         </View>
-      )}
+
+        <Pressable
+          onPress={() => {
+            setRefreshing(true);
+            void loadRadar(true);
+          }}
+          disabled={loading || refreshing}
+          accessibilityLabel="Refresh Radar intel"
+          style={[
+            styles.refreshBtn,
+            { backgroundColor: c.surface, borderColor: c.border },
+          ]}>
+          <Ionicons name="refresh-outline" size={14} color={c.accent} />
+          <Text style={[styles.refreshBtnText, { color: c.text }]}>Refresh</Text>
+        </Pressable>
+      </View>
 
       {/* Upcoming Events */}
       <View style={styles.sectionHeader}>
@@ -352,6 +464,44 @@ const styles = StyleSheet.create({
   },
   chipText: {
     fontSize: 13,
+    fontWeight: '700',
+  },
+  statusRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+    marginBottom: 12,
+  },
+  freshnessPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 999,
+    borderWidth: 1,
+  },
+  freshnessDot: {
+    width: 7,
+    height: 7,
+    borderRadius: 4,
+  },
+  freshnessText: {
+    fontSize: 11,
+    fontWeight: '700',
+  },
+  refreshBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 999,
+    borderWidth: 1,
+  },
+  refreshBtnText: {
+    fontSize: 11,
     fontWeight: '700',
   },
   sectionHeader: {

@@ -25,6 +25,8 @@ export function AppSwitch({
     return (
       <Pressable
         onPress={() => onValueChange(!value)}
+        role="switch"
+        aria-checked={value}
         accessibilityRole="switch"
         accessibilityLabel={accessibilityLabel}
         accessibilityState={{ checked: value }}

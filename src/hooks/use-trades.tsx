@@ -1,5 +1,6 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
 
+import { loadCachedQuotes, saveCachedQuotes } from '@/db/marketCacheRepo';
 import {
   closeTrade,
   convertWatchlistTrade,
@@ -43,6 +44,9 @@ interface TradesContextValue {
   watchingTrades: Trade[];
   closedTrades: Trade[];
   quotes: Record<string, QuoteSnapshot>;
+  quotesUpdatedAt: number | null;
+  quotesFromCache: boolean;
+  quotesOffline: boolean;
   loading: boolean;
   quotesLoading: boolean;
   recoveredFromSafeCopy: boolean;
@@ -74,6 +78,9 @@ export function TradesProvider({ children }: { children: React.ReactNode }) {
   const { settings, replaceSettings } = useSettings();
   const [trades, setTrades] = useState<Trade[]>([]);
   const [quotes, setQuotes] = useState<Record<string, QuoteSnapshot>>({});
+  const [quotesUpdatedAt, setQuotesUpdatedAt] = useState<number | null>(null);
+  const [quotesFromCache, setQuotesFromCache] = useState(false);
+  const [quotesOffline, setQuotesOffline] = useState(false);
   const [loading, setLoading] = useState(true);
   const [quotesLoading, setQuotesLoading] = useState(false);
   const [recoveredFromSafeCopy, setRecoveredFromSafeCopy] = useState(false);
@@ -92,7 +99,19 @@ export function TradesProvider({ children }: { children: React.ReactNode }) {
     setQuotesLoading(true);
     try {
       const latest = await fetchQuotes(activeSymbols, force);
-      setQuotes((prev) => ({ ...prev, ...latest }));
+      if (Object.keys(latest).length > 0) {
+        setQuotes((prev) => ({ ...prev, ...latest }));
+        const saved = await saveCachedQuotes(latest);
+        setQuotesUpdatedAt(saved.updatedAt ?? Date.now());
+        setQuotesFromCache(false);
+        setQuotesOffline(false);
+      } else {
+        setQuotesOffline(true);
+        setQuotesFromCache(true);
+      }
+    } catch {
+      setQuotesOffline(true);
+      setQuotesFromCache(true);
     } finally {
       setQuotesLoading(false);
     }
@@ -101,10 +120,21 @@ export function TradesProvider({ children }: { children: React.ReactNode }) {
   const refreshAll = useCallback(
     async (forceQuotes = false) => {
       try {
-        const recovered = await ensureRecoveredFromSafeCopy();
+        const [recovered, cachedQuotes] = await Promise.all([
+          ensureRecoveredFromSafeCopy(),
+          loadCachedQuotes(),
+        ]);
         if (recovered) setRecoveredFromSafeCopy(true);
+        if (Object.keys(cachedQuotes.quotes).length > 0) {
+          setQuotes((prev) =>
+            Object.keys(prev).length > 0 ? { ...cachedQuotes.quotes, ...prev } : cachedQuotes.quotes
+          );
+          setQuotesUpdatedAt((prev) => prev ?? cachedQuotes.updatedAt);
+          setQuotesFromCache((prev) => (prev ? true : !forceQuotes));
+        }
         const all = await listTrades();
         setTrades(all);
+        setLoading(false);
         await loadQuotesForTrades(all, forceQuotes);
       } finally {
         setLoading(false);
@@ -141,7 +171,13 @@ export function TradesProvider({ children }: { children: React.ReactNode }) {
     setTrades((prev) => [finalTrade, ...prev]);
 
     void fetchQuote(finalTrade.symbol, false)
-      .then((q) => setQuotes((prev) => ({ ...prev, [q.symbol]: q })))
+      .then(async (q) => {
+        setQuotes((prev) => ({ ...prev, [q.symbol]: q }));
+        const saved = await saveCachedQuotes({ [q.symbol]: q });
+        setQuotesUpdatedAt(saved.updatedAt ?? Date.now());
+        setQuotesFromCache(false);
+        setQuotesOffline(false);
+      })
       .catch(() => {});
 
     return finalTrade;
@@ -232,7 +268,13 @@ export function TradesProvider({ children }: { children: React.ReactNode }) {
     if (reopened) {
       setTrades((prev) => prev.map((t) => (t.id === id ? reopened : t)));
       void fetchQuote(reopened.symbol, false)
-        .then((q) => setQuotes((prev) => ({ ...prev, [q.symbol]: q })))
+        .then(async (q) => {
+          setQuotes((prev) => ({ ...prev, [q.symbol]: q }));
+          const saved = await saveCachedQuotes({ [q.symbol]: q });
+          setQuotesUpdatedAt(saved.updatedAt ?? Date.now());
+          setQuotesFromCache(false);
+          setQuotesOffline(false);
+        })
         .catch(() => {});
     }
     return reopened;
@@ -435,6 +477,9 @@ export function TradesProvider({ children }: { children: React.ReactNode }) {
         watchingTrades,
         closedTrades,
         quotes,
+        quotesUpdatedAt,
+        quotesFromCache,
+        quotesOffline,
         loading,
         quotesLoading,
         recoveredFromSafeCopy,
