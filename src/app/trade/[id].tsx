@@ -61,6 +61,12 @@ import {
 } from '@/utils/format';
 import { formatFreshnessBadge } from '@/utils/marketCache';
 import {
+  describePriceAlertCondition,
+  inferWatchlistAlertDirection,
+  isPriceAlertHit,
+  type PriceAlertDirection,
+} from '@/utils/priceAlerts';
+import {
   addMonths,
   calculateAveragedPosition,
   calculateBreakEvenPrice,
@@ -88,11 +94,14 @@ export default function TradeDetailScreen() {
   const {
     trades,
     quotes,
+    watchlistAlertStates,
     editTrade,
     markTradeClosed,
     convertWatchlistToHolding,
     reopenClosedTrade,
     removeTrade,
+    rearmPriceAlert,
+    setPriceAlertDirection,
   } = useTrades();
 
   const trade = trades.find((t) => t.id === id) ?? null;
@@ -294,6 +303,18 @@ export default function TradeDetailScreen() {
     isWatching && comparePrice !== null && trade.buyPrice > 0
       ? ((comparePrice - trade.buyPrice) / trade.buyPrice) * 100
       : null;
+  const watchAlertState = isWatching ? watchlistAlertStates[trade.id] : undefined;
+  const watchDirection: PriceAlertDirection = isWatching
+    ? watchAlertState?.direction ??
+      inferWatchlistAlertDirection(
+        trade.buyPrice,
+        trade.marketPriceAtBuy ?? activeQuote?.price
+      )
+    : 'at_or_below';
+  const watchTargetHit =
+    isWatching &&
+    comparePrice !== null &&
+    isPriceAlertHit(comparePrice, trade.buyPrice, watchDirection);
   const isUp = pnl ? pnl.changePercent >= 0 : true;
   const daysHeld = getDaysHeld(
     trade.buyAt,
@@ -989,18 +1010,19 @@ export default function TradeDetailScreen() {
                     style={[
                       styles.pnlPill,
                       {
-                        backgroundColor:
-                          entryGapPct <= 0 ? c.profitBg : c.surfaceAlt,
+                        backgroundColor: watchTargetHit
+                          ? c.profitBg
+                          : c.surfaceAlt,
                       },
                     ]}>
                     <Text
                       style={[
                         styles.pnlPillText,
-                        { color: entryGapPct <= 0 ? c.profit : c.textSecondary },
+                        { color: watchTargetHit ? c.profit : c.textSecondary },
                       ]}>
-                      {entryGapPct <= 0
-                        ? `In buy zone (${formatPercent(entryGapPct)})`
-                        : `${formatPercent(entryGapPct)} above entry`}
+                      {watchTargetHit
+                        ? `Target hit (${formatPercent(entryGapPct)})`
+                        : `${formatPercent(entryGapPct)} vs target`}
                     </Text>
                   </View>
                 ) : pnl ? (
@@ -1416,21 +1438,86 @@ export default function TradeDetailScreen() {
             <View style={[styles.switchRow, { borderTopColor: c.border }]}>
               <View style={{ flex: 1 }}>
                 <Text style={[styles.switchTitle, { color: c.text }]}>
-                  Sell-date alert & Radar tracking
+                  {isWatching
+                    ? 'Target entry price alert & Radar'
+                    : 'Sell-date alert & Radar tracking'}
                 </Text>
                 <Text style={[styles.switchSub, { color: c.textSecondary }]}>
-                  {settings.reminderLeadDays === 0
-                    ? `Local reminder on ${formatDateShort(trade.estimatedSellAt)}`
-                    : `Reminds ${settings.reminderLeadDays}d before ${formatDateShort(
-                        trade.estimatedSellAt
-                      )}`}
+                  {isWatching
+                    ? trade.reminderEnabled
+                      ? watchAlertState?.lastTriggeredAt
+                        ? `Triggered @ ${formatCurrency(
+                            watchAlertState.lastTriggeredPrice ?? trade.buyPrice
+                          )} (${formatRelativeTime(watchAlertState.lastTriggeredAt)})`
+                        : `Notifies phone when price hits ${describePriceAlertCondition(
+                            trade.buyPrice,
+                            watchDirection
+                          )} (~15m Android background check)`
+                      : `Turn on to alert your phone when price hits ${formatCurrency(
+                          trade.buyPrice
+                        )}`
+                    : settings.reminderLeadDays === 0
+                      ? `Local reminder on ${formatDateShort(trade.estimatedSellAt)}`
+                      : `Reminds ${settings.reminderLeadDays}d before ${formatDateShort(
+                          trade.estimatedSellAt
+                        )}`}
                 </Text>
               </View>
               <AppSwitch
                 value={trade.reminderEnabled}
                 onValueChange={handleToggleReminder}
-                accessibilityLabel="Sell-date alert and Radar tracking"
+                accessibilityLabel={
+                  isWatching
+                    ? 'Target entry price alert and Radar'
+                    : 'Sell-date alert and Radar tracking'
+                }
               />
+            </View>
+          )}
+
+          {isWatching && trade.reminderEnabled && (
+            <View style={styles.watchAlertControls}>
+              {(
+                [
+                  ['at_or_below', `Drops ≤ ${formatCurrency(trade.buyPrice)}`],
+                  ['at_or_above', `Rises ≥ ${formatCurrency(trade.buyPrice)}`],
+                ] as [PriceAlertDirection, string][]
+              ).map(([dir, label]) => {
+                const active = watchDirection === dir;
+                return (
+                  <Pressable
+                    key={dir}
+                    onPress={() => void setPriceAlertDirection(trade.id, dir)}
+                    style={[
+                      styles.watchDirChip,
+                      {
+                        backgroundColor: active ? c.accent : c.surfaceAlt,
+                        borderColor: active ? c.accent : c.border,
+                      },
+                    ]}>
+                    <Text
+                      style={[
+                        styles.watchDirText,
+                        { color: active ? c.accentText : c.textSecondary },
+                      ]}>
+                      {label}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+
+              {watchAlertState?.lastTriggeredAt && (
+                <Pressable
+                  onPress={() => void rearmPriceAlert(trade.id)}
+                  style={[
+                    styles.watchDirChip,
+                    { backgroundColor: c.profitBg, borderColor: c.profit },
+                  ]}>
+                  <Text style={[styles.watchDirText, { color: c.profit }]}>
+                    Re-arm
+                  </Text>
+                </Pressable>
+              )}
             </View>
           )}
 
@@ -2824,6 +2911,22 @@ const styles = StyleSheet.create({
   switchSub: {
     fontSize: 12,
     marginTop: 1,
+  },
+  watchAlertControls: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 7,
+  },
+  watchDirChip: {
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 8,
+    borderWidth: 1,
+  },
+  watchDirText: {
+    fontSize: 11,
+    fontWeight: '800',
+    fontVariant: ['tabular-nums'],
   },
   actionsWrap: {
     gap: 8,

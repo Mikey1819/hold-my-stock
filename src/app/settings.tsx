@@ -36,6 +36,7 @@ import {
   readSafeCopy,
 } from '@/services/backupStorage';
 import { sendTestNotification } from '@/services/notifications';
+import { getWatchlistBackgroundStatus } from '@/services/watchlistMonitor';
 import {
   CHART_RANGE_PREF_OPTIONS,
   type ChartRangePreference,
@@ -70,13 +71,25 @@ export default function SettingsScreen() {
     resetQuickTickers,
     resetAllSettings,
   } = useSettings();
-  const { trades, importBackup, resyncAllReminders, refreshAll } = useTrades();
+  const {
+    trades,
+    watchingTrades,
+    lastPriceCheckAt,
+    importBackup,
+    resyncAllReminders,
+    checkWatchlistPricesNow,
+    refreshAll,
+  } = useTrades();
   const versionInfo = getAppVersionInfo();
 
   const [schemaVersion, setSchemaVersion] = useState<number>(versionInfo.schemaVersion);
   const [safeCopyTime, setSafeCopyTime] = useState<number | null>(
     getLastSafeCopyTimestamp()
   );
+  const [bgMonitorStatus, setBgMonitorStatus] = useState<
+    'active' | 'idle' | 'restricted' | 'web'
+  >(Platform.OS === 'web' ? 'web' : 'idle');
+  const [checkingPrices, setCheckingPrices] = useState(false);
   const [checkingUpdate, setCheckingUpdate] = useState(false);
   const [latestRelease, setLatestRelease] = useState<LatestReleaseInfo | null>(null);
   const [updateError, setUpdateError] = useState<string | null>(null);
@@ -95,12 +108,17 @@ export default function SettingsScreen() {
 
   useEffect(() => {
     void getSchemaVersion().then(setSchemaVersion).catch(() => {});
+    void getWatchlistBackgroundStatus().then(setBgMonitorStatus).catch(() => {});
     void readSafeCopy()
       .then((copy) => {
         if (copy?.exportedAt) setSafeCopyTime(copy.exportedAt);
       })
       .catch(() => {});
   }, [trades.length]);
+
+  const armedWatchlistCount = watchingTrades.filter(
+    (t) => t.reminderEnabled && t.buyPrice > 0
+  ).length;
 
   const notify = (title: string, message: string) => {
     if (Platform.OS === 'web' && typeof window !== 'undefined' && window.alert) {
@@ -803,6 +821,56 @@ export default function SettingsScreen() {
           />
         </View>
 
+        {/* Watchlist Entry Price Alert Monitor */}
+        <View
+          style={[
+            styles.infoBox,
+            { backgroundColor: c.surfaceAlt, borderColor: c.border },
+          ]}>
+          <View style={styles.rowHeaderSpace}>
+            <Text style={[styles.switchTitle, { color: c.text }]}>
+              Watchlist Price Alerts ({armedWatchlistCount} armed)
+            </Text>
+            <Pressable
+              disabled={checkingPrices || armedWatchlistCount === 0}
+              onPress={async () => {
+                setCheckingPrices(true);
+                try {
+                  const res = await checkWatchlistPricesNow();
+                  notify(
+                    'Watchlist Prices Checked',
+                    res.triggeredCount > 0
+                      ? `Checked ${res.checkedCount} stock(s) — ${res.triggeredCount} hit your labeled target price!`
+                      : `Checked ${res.checkedCount} armed watchlist stock(s) — none hit target yet.`
+                  );
+                } finally {
+                  setCheckingPrices(false);
+                }
+              }}
+              style={[
+                styles.tinyBtn,
+                {
+                  backgroundColor: c.accentSoft,
+                  opacity: checkingPrices || armedWatchlistCount === 0 ? 0.5 : 1,
+                },
+              ]}>
+              <Text style={[styles.tinyBtnText, { color: c.accent }]}>
+                {checkingPrices ? 'Checking...' : 'Check Now'}
+              </Text>
+            </Pressable>
+          </View>
+          <Text style={[styles.switchSub, { color: c.textSecondary }]}>
+            {bgMonitorStatus === 'active'
+              ? 'Android background check active (~every 15 min even when closed).'
+              : bgMonitorStatus === 'web'
+                ? 'Checks automatically while open here; Android APK also checks every ~15 min in background.'
+                : armedWatchlistCount === 0
+                  ? 'Add a Watchlist stock with alerts ON to monitor its target entry price automatically.'
+                  : 'Background price check ready when notifications & battery allow.'}
+            {lastPriceCheckAt ? ` · Last check: ${formatDateTime(lastPriceCheckAt)}` : ''}
+          </Text>
+        </View>
+
         <View style={styles.btnRow}>
           <Pressable
             onPress={async () => {
@@ -1470,6 +1538,21 @@ const styles = StyleSheet.create({
   switchSub: {
     fontSize: 12,
     marginTop: 2,
+  },
+  infoBox: {
+    borderRadius: 11,
+    borderWidth: StyleSheet.hairlineWidth,
+    padding: 11,
+    gap: 6,
+  },
+  tinyBtn: {
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 8,
+  },
+  tinyBtnText: {
+    fontSize: 11,
+    fontWeight: '800',
   },
   metaGrid: {
     flexDirection: 'row',

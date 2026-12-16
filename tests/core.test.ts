@@ -51,6 +51,13 @@ import {
   normalizeQuotesCache,
 } from '../src/utils/marketCache.ts';
 import {
+  describePriceAlertCondition,
+  evaluateWatchlistPriceAlerts,
+  formatPriceAlertNotification,
+  inferWatchlistAlertDirection,
+  isPriceAlertHit,
+} from '../src/utils/priceAlerts.ts';
+import {
   addMonths,
   calculateAveragedPosition,
   calculateBreakEvenPrice,
@@ -1402,4 +1409,109 @@ test('profit calculator simulates full/partial exits with pro-rata fees, reverse
   assert.equal(simulateSellProfit({ buyPrice: 0, totalShares: 5, sellPrice: 100 }), null);
   assert.equal(calculateRequiredSellPriceForProfit(100, 0, 100), null);
   assert.deepEqual(buildSellPriceScenarios({ buyPrice: -5, totalShares: 10 }), []);
+});
+
+test('watchlist price alerts infer dip/breakout direction, respect cooldown, re-arm on target edit & prune non-watching', () => {
+  const now = Date.UTC(2026, 11, 16, 16, 0, 0);
+
+  assert.equal(inferWatchlistAlertDirection(210, 225), 'at_or_below');
+  assert.equal(inferWatchlistAlertDirection(240, 225), 'at_or_above');
+  assert.equal(inferWatchlistAlertDirection(210, null), 'at_or_below');
+  assert.equal(isPriceAlertHit(209.5, 210, 'at_or_below'), true);
+  assert.equal(isPriceAlertHit(210.5, 210, 'at_or_below'), false);
+  assert.equal(isPriceAlertHit(241, 240, 'at_or_above'), true);
+  assert.equal(describePriceAlertCondition(210, 'at_or_below'), '≤ $210.00');
+  assert.equal(describePriceAlertCondition(240, 'at_or_above'), '≥ $240.00');
+
+  const mkWatch = (
+    id: string,
+    symbol: string,
+    target: number,
+    refMarket: number,
+    reminderEnabled = true
+  ): Trade => ({
+    id,
+    symbol,
+    companyName: symbol,
+    buyAt: now,
+    buyPrice: target,
+    marketPriceAtBuy: refMarket,
+    priceSource: 'manual',
+    shares: null,
+    buyReason: 'Waiting for pullback to target entry',
+    thesisTags: ['Dip Buy'],
+    estimatedSellAt: now + 90 * DAY_MS,
+    estimatedSellLabel: '3 months',
+    targetSellPrice: target * 1.2,
+    exitCondition: null,
+    reminderEnabled,
+    reminderId: null,
+    status: 'watching',
+    sellAt: null,
+    sellPrice: null,
+    sellReflection: null,
+    createdAt: now,
+    updatedAt: now,
+  });
+
+  const amznDip = mkWatch('w_amzn', 'AMZN', 210, 225, true); // at_or_below
+  const nvdaBreak = mkWatch('w_nvda', 'NVDA', 160, 145, true); // at_or_above
+  const muted = mkWatch('w_muted', 'TSLA', 300, 320, false); // alerts off
+
+  // 1. Neither hit yet -> 0 triggered, 2 states armed
+  const eval1 = evaluateWatchlistPriceAlerts(
+    [amznDip, nvdaBreak, muted],
+    {
+      AMZN: { symbol: 'AMZN', price: 220, previousClose: 222, change: -2, changePercent: -0.9, marketTime: now, currency: 'USD' },
+      NVDA: { symbol: 'NVDA', price: 150, previousClose: 148, change: 2, changePercent: 1.35, marketTime: now, currency: 'USD' },
+      TSLA: { symbol: 'TSLA', price: 290, previousClose: 310, change: -20, changePercent: -6.45, marketTime: now, currency: 'USD' },
+    },
+    {},
+    now
+  );
+  assert.equal(eval1.triggered.length, 0);
+  assert.equal(Object.keys(eval1.nextStates).length, 2);
+  assert.equal(eval1.nextStates.w_amzn.direction, 'at_or_below');
+  assert.equal(eval1.nextStates.w_nvda.direction, 'at_or_above');
+
+  // 2. Both AMZN drops to $208 and NVDA rises to $161 -> both fire once!
+  const eval2 = evaluateWatchlistPriceAlerts(
+    [amznDip, nvdaBreak, muted],
+    {
+      AMZN: { symbol: 'AMZN', price: 208, previousClose: 220, change: -12, changePercent: -5.45, marketTime: now + 60_000, currency: 'USD' },
+      NVDA: { symbol: 'NVDA', price: 161, previousClose: 150, change: 11, changePercent: 7.33, marketTime: now + 60_000, currency: 'USD' },
+    },
+    eval1.nextStates,
+    now + 60_000
+  );
+  assert.equal(eval2.triggered.length, 2);
+  const notif = formatPriceAlertNotification(eval2.triggered[0]);
+  assert.match(notif.title, /AMZN Hit Your Target \(\$210\.00\)/);
+  assert.match(notif.body, /dropped to \$208\.00/);
+
+  // 3. 15 minutes later still at $207 -> cooldown prevents duplicate spam!
+  const eval3 = evaluateWatchlistPriceAlerts(
+    [amznDip, nvdaBreak],
+    {
+      AMZN: { symbol: 'AMZN', price: 207, previousClose: 220, change: -13, changePercent: -5.9, marketTime: now + 16 * 60_000, currency: 'USD' },
+      NVDA: { symbol: 'NVDA', price: 162, previousClose: 150, change: 12, changePercent: 8, marketTime: now + 16 * 60_000, currency: 'USD' },
+    },
+    eval2.nextStates,
+    now + 16 * 60_000
+  );
+  assert.equal(eval3.triggered.length, 0);
+
+  // 4. Editing AMZN target entry from $210 to $205 automatically re-arms; then hitting $204 fires!
+  const amznLowered = { ...amznDip, buyPrice: 205 };
+  const eval4 = evaluateWatchlistPriceAlerts(
+    [amznLowered],
+    {
+      AMZN: { symbol: 'AMZN', price: 204, previousClose: 207, change: -3, changePercent: -1.45, marketTime: now + 20 * 60_000, currency: 'USD' },
+    },
+    eval3.nextStates,
+    now + 20 * 60_000
+  );
+  assert.equal(eval4.triggered.length, 1);
+  assert.equal(eval4.triggered[0].targetPrice, 205);
+  assert.equal(eval4.nextStates.w_nvda, undefined); // Pruned cleanly when removed
 });

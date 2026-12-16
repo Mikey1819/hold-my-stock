@@ -22,7 +22,7 @@ Future updates install directly over your current app — all your trades, notes
 - **Profit Calculator** — Pick any stock you hold or watch (or test a custom trade) to simulate selling full or partial shares at any price, compare exit scenarios in one tap, or enter a desired profit goal to see the sell price you need.
 - **Planned Sell Time & Reminders** — Choose when you plan to sell (`1M`, `3M`, `6M`, `1Y`, `2Y`, or a custom date), add an optional target price or exit rule, and get reminders before your planned sell date.
 - **Average In & Track Check-Ins** — Add more shares later to update your average cost and break-even price automatically, and jot down quick check-in notes as your thesis plays out.
-- **Watchlist** — Save stocks you are thinking about buying, follow their upcoming events and news, and move them to Holdings in one tap once you buy.
+- **Watchlist & Target Price Alerts** — Save stocks you are thinking about buying, get a phone notification when a watched stock hits your labeled target entry price, follow its upcoming events and news, and move it to Holdings in one tap once you buy.
 - **News & Events Radar** — See upcoming earnings dates, dividends, your planned sell dates, and stock headlines in one feed, with alerts for events happening before your sell date.
 - **History & Insights** — Record your exit price and sell fees when closing a position to see your win rate, clean returns, and which buy reasons work best for you.
 - **Personalize & Privacy Mode** — Switch between Light, Dark, or OLED black themes, pick an accent color, adjust text size, toggle **Privacy Mode** to hide dollar amounts, and export or restore backups anytime.

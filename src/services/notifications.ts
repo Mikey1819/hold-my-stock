@@ -2,6 +2,10 @@ import { Platform } from 'react-native';
 import * as Notifications from 'expo-notifications';
 
 import { formatCurrency } from '../utils/format';
+import {
+  formatPriceAlertNotification,
+  type TriggeredWatchlistAlert,
+} from '../utils/priceAlerts';
 import { computeReminderFireDate } from '../utils/pricing';
 
 let initialized = false;
@@ -24,6 +28,11 @@ export async function initNotifications(): Promise<void> {
       await Notifications.setNotificationChannelAsync('sell-reminders', {
         name: 'Sell & Event Reminders',
         importance: Notifications.AndroidImportance.HIGH,
+      });
+      await Notifications.setNotificationChannelAsync('price-alerts', {
+        name: 'Watchlist Price Alerts',
+        importance: Notifications.AndroidImportance.MAX,
+        vibrationPattern: [0, 250, 150, 250],
       });
     }
   } catch {
@@ -132,6 +141,37 @@ export async function scheduleEventReminder(params: {
     });
   } catch {
     return null;
+  }
+}
+
+export async function sendWatchlistPriceAlertNotification(
+  hit: TriggeredWatchlistAlert
+): Promise<boolean> {
+  if (Platform.OS === 'web') return false;
+  try {
+    const granted = await ensureNotificationPermission();
+    if (!granted) return false;
+
+    const { title, body } = formatPriceAlertNotification(hit);
+    await Notifications.scheduleNotificationAsync({
+      content: {
+        title,
+        body,
+        sound: true,
+        data: {
+          tradeId: hit.trade.id,
+          symbol: hit.trade.symbol,
+          kind: 'watchlist_price_hit',
+        },
+      },
+      trigger:
+        Platform.OS === 'android'
+          ? { channelId: 'price-alerts' }
+          : null,
+    });
+    return true;
+  } catch {
+    return false;
   }
 }
 

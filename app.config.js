@@ -50,6 +50,7 @@ module.exports = {
       'expo-sqlite',
       '@react-native-community/datetimepicker',
       'expo-notifications',
+      'expo-background-task',
       'expo-sharing',
       './plugins/withConsistentSigning',
     ],

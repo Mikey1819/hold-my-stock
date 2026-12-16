@@ -30,6 +30,10 @@ import {
 } from '@/types/trade';
 import { formatCurrency, formatDateShort, formatPercent } from '@/utils/format';
 import {
+  inferWatchlistAlertDirection,
+  type PriceAlertDirection,
+} from '@/utils/priceAlerts';
+import {
   addMonths,
   calculateBreakEvenPrice,
   deriveFeesFromTotalSpend,
@@ -127,6 +131,8 @@ export default function LogBuyScreen() {
   const [reminderEnabled, setReminderEnabled] = useState(
     settings.defaultReminderEnabled
   );
+  const [watchAlertDirOverride, setWatchAlertDirOverride] =
+    useState<PriceAlertDirection | null>(null);
 
   const [saving, setSaving] = useState(false);
 
@@ -400,6 +406,7 @@ export default function LogBuyScreen() {
     setManualTargetOverride(false);
     setExitCondition('');
     setReminderEnabled(settings.defaultReminderEnabled);
+    setWatchAlertDirOverride(null);
   };
 
   const parsedBuyPrice = parseNumericInput(buyPriceText);
@@ -462,6 +469,13 @@ export default function LogBuyScreen() {
     parsedBuyPrice > 0
       ? ((breakEvenSellPrice - parsedBuyPrice) / parsedBuyPrice) * 100
       : null;
+
+  const effectiveWatchDirection: PriceAlertDirection =
+    watchAlertDirOverride ??
+    inferWatchlistAlertDirection(
+      Number.isFinite(parsedBuyPrice) ? parsedBuyPrice : 0,
+      priceLookup?.price ?? null
+    );
 
   const targetUpsidePct =
     Number.isFinite(parsedBuyPrice) &&
@@ -549,25 +563,28 @@ export default function LogBuyScreen() {
 
     setSaving(true);
     try {
-      const created = await addTrade({
-        symbol: finalSymbol,
-        companyName: selectedStock?.name || finalSymbol,
-        buyAt: isWatching ? Date.now() : buyAt,
-        buyPrice: parsedBuyPrice,
-        marketPriceAtBuy: priceLookup?.price ?? null,
-        priceSource,
-        shares: isWatching ? null : parsedShares,
-        buyFees: isWatching ? null : effectiveBuyFees > 0 ? effectiveBuyFees : null,
-        sellFees: isWatching ? null : effectiveSellFees > 0 ? effectiveSellFees : null,
-        buyReason: buyReason.trim(),
-        thesisTags: selectedTags,
-        estimatedSellAt,
-        estimatedSellLabel: sellLabel.trim() || null,
-        targetSellPrice: parsedTarget,
-        exitCondition: exitCondition.trim() || null,
-        reminderEnabled,
-        status: entryMode,
-      });
+      const created = await addTrade(
+        {
+          symbol: finalSymbol,
+          companyName: selectedStock?.name || finalSymbol,
+          buyAt: isWatching ? Date.now() : buyAt,
+          buyPrice: parsedBuyPrice,
+          marketPriceAtBuy: priceLookup?.price ?? null,
+          priceSource,
+          shares: isWatching ? null : parsedShares,
+          buyFees: isWatching ? null : effectiveBuyFees > 0 ? effectiveBuyFees : null,
+          sellFees: isWatching ? null : effectiveSellFees > 0 ? effectiveSellFees : null,
+          buyReason: buyReason.trim(),
+          thesisTags: selectedTags,
+          estimatedSellAt,
+          estimatedSellLabel: sellLabel.trim() || null,
+          targetSellPrice: parsedTarget,
+          exitCondition: exitCondition.trim() || null,
+          reminderEnabled,
+          status: entryMode,
+        },
+        isWatching ? { priceAlertDirection: effectiveWatchDirection } : undefined
+      );
 
       resetForm();
       router.push({
@@ -924,6 +941,59 @@ export default function LogBuyScreen() {
             <Text style={[styles.statusHint, { color: c.textMuted }]}>
               Pick a stock above — price automatically links to your selected buy date & time.
             </Text>
+          )}
+
+          {/* Watchlist Target Price Alert Trigger Condition */}
+          {isWatching && (
+            <View style={[styles.feesBox, { borderTopColor: c.border }]}>
+              <Text style={[styles.feesHeading, { color: c.textSecondary }]}>
+                PHONE PRICE ALERT CONDITION
+              </Text>
+              <View style={styles.twoColRow}>
+                {(
+                  [
+                    [
+                      'at_or_below',
+                      `Drops to ≤ ${
+                        Number.isFinite(parsedBuyPrice) && parsedBuyPrice > 0
+                          ? formatCurrency(parsedBuyPrice)
+                          : '$Target'
+                      }`,
+                    ],
+                    [
+                      'at_or_above',
+                      `Rises to ≥ ${
+                        Number.isFinite(parsedBuyPrice) && parsedBuyPrice > 0
+                          ? formatCurrency(parsedBuyPrice)
+                          : '$Target'
+                      }`,
+                    ],
+                  ] as [PriceAlertDirection, string][]
+                ).map(([dir, label]) => {
+                  const active = effectiveWatchDirection === dir;
+                  return (
+                    <Pressable
+                      key={dir}
+                      onPress={() => setWatchAlertDirOverride(dir)}
+                      style={[
+                        styles.presetBtn,
+                        {
+                          backgroundColor: active ? c.accent : c.surfaceAlt,
+                          borderColor: active ? c.accent : c.border,
+                        },
+                      ]}>
+                      <Text
+                        style={[
+                          styles.tinyChipText,
+                          { color: active ? c.accentText : c.text },
+                        ]}>
+                        {label}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+            </View>
           )}
 
           {/* Fees, Tax & Total Spend (optional, 2-way synced) */}
@@ -1283,16 +1353,32 @@ export default function LogBuyScreen() {
           <View style={[styles.reminderRow, { borderTopColor: c.border }]}>
             <View style={{ flex: 1 }}>
               <Text style={[styles.reminderTitle, { color: c.text }]}>
-                Sell-date alert & News Radar
+                {isWatching
+                  ? 'Phone Price Alert & News Radar'
+                  : 'Sell-date alert & News Radar'}
               </Text>
               <Text style={[styles.reminderSub, { color: c.textSecondary }]}>
-                Notify me on my estimated sell date and track news/events
+                {isWatching
+                  ? `Notify my phone when price ${
+                      effectiveWatchDirection === 'at_or_above'
+                        ? 'rises to ≥'
+                        : 'drops to ≤'
+                    } ${
+                      Number.isFinite(parsedBuyPrice) && parsedBuyPrice > 0
+                        ? formatCurrency(parsedBuyPrice)
+                        : 'target entry'
+                    } (background checks every ~15 min on Android)`
+                  : 'Notify me on my estimated sell date and track news/events'}
               </Text>
             </View>
             <AppSwitch
               value={reminderEnabled}
               onValueChange={setReminderEnabled}
-              accessibilityLabel="Sell-date alert and News Radar"
+              accessibilityLabel={
+                isWatching
+                  ? 'Phone Price Alert and News Radar'
+                  : 'Sell-date alert and News Radar'
+              }
             />
           </View>
         </View>

@@ -1,17 +1,21 @@
 import React, { useEffect } from 'react';
 import { Platform, StyleSheet, View } from 'react-native';
-import { DarkTheme, DefaultTheme, Stack, ThemeProvider } from 'expo-router';
+import * as Notifications from 'expo-notifications';
+import { DarkTheme, DefaultTheme, Stack, ThemeProvider, useRouter } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
 
 import { ErrorBoundary } from '@/components/ErrorBoundary';
 import { SettingsProvider, useSettings } from '@/hooks/use-settings';
 import { TradesProvider } from '@/hooks/use-trades';
+// Ensure Android background watchlist price-check task is defined in global scope at load time
+import '@/services/watchlistMonitor';
 
 SplashScreen.preventAutoHideAsync().catch(() => {});
 
 function AppShell() {
   const { resolvedScheme, palette: colors } = useSettings();
+  const router = useRouter();
   const isDark = resolvedScheme === 'dark';
 
   useEffect(() => {
@@ -19,6 +23,26 @@ function AppShell() {
       document.documentElement.style.colorScheme = resolvedScheme;
     }
   }, [resolvedScheme]);
+
+  // Open the specific trade when user taps a price-hit or sell-date notification on their phone
+  useEffect(() => {
+    if (Platform.OS === 'web') return;
+    const handleResponse = (response: Notifications.NotificationResponse | null) => {
+      const tradeId = response?.notification?.request?.content?.data?.tradeId;
+      if (typeof tradeId === 'string' && tradeId.length > 0) {
+        router.push({ pathname: '/trade/[id]', params: { id: tradeId } });
+      }
+    };
+
+    void Notifications.getLastNotificationResponseAsync()
+      .then(handleResponse)
+      .catch(() => {});
+
+    const sub = Notifications.addNotificationResponseReceivedListener(handleResponse);
+    return () => {
+      sub.remove();
+    };
+  }, [router]);
 
   const navTheme = {
     ...(isDark ? DarkTheme : DefaultTheme),

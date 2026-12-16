@@ -1,7 +1,15 @@
-import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
+import { AppState } from 'react-native';
 
 import { importEventAlerts } from '@/db/eventAlertsRepo';
 import { loadCachedQuotes, saveCachedQuotes } from '@/db/marketCacheRepo';
+import {
+  loadLastWatchlistCheckAt,
+  loadWatchlistAlertStates,
+  rearmWatchlistAlertState,
+  saveWatchlistAlertDirection,
+  seedWatchlistAlertState,
+} from '@/db/priceAlertsRepo';
 import {
   closeTrade,
   convertWatchlistTrade,
@@ -18,9 +26,14 @@ import {
 import { fetchQuote, fetchQuotes } from '@/services/marketData';
 import {
   cancelReminder,
+  ensureNotificationPermission,
   initNotifications,
   scheduleSellReminder,
 } from '@/services/notifications';
+import {
+  evaluateAndNotifyWatchlistAlerts,
+  syncWatchlistBackgroundTask,
+} from '@/services/watchlistMonitor';
 import type {
   CloseTradeInput,
   ConvertWatchlistInput,
@@ -31,6 +44,11 @@ import type {
   UpdateTradeInput,
 } from '@/types/trade';
 import type { HoldMyStockBackup } from '@/utils/backup';
+import type {
+  PriceAlertDirection,
+  TriggeredWatchlistAlert,
+  WatchlistAlertState,
+} from '@/utils/priceAlerts';
 import { addMonths } from '@/utils/pricing';
 import { useSettings } from './use-settings';
 
@@ -52,8 +70,14 @@ interface TradesContextValue {
   quotesLoading: boolean;
   recoveredFromSafeCopy: boolean;
   lastDeleted: DeletedSnapshot | null;
+  watchlistAlertStates: Record<string, WatchlistAlertState>;
+  recentPriceHits: TriggeredWatchlistAlert[];
+  lastPriceCheckAt: number | null;
   refreshAll: (forceQuotes?: boolean) => Promise<void>;
-  addTrade: (input: CreateTradeInput) => Promise<Trade>;
+  addTrade: (
+    input: CreateTradeInput,
+    options?: { priceAlertDirection?: PriceAlertDirection }
+  ) => Promise<Trade>;
   editTrade: (id: string, patch: UpdateTradeInput) => Promise<Trade | null>;
   markTradeClosed: (id: string, input: CloseTradeInput) => Promise<Trade | null>;
   convertWatchlistToHolding: (
@@ -64,6 +88,16 @@ interface TradesContextValue {
   removeTrade: (id: string) => Promise<void>;
   undoLastDelete: () => Promise<void>;
   clearLastDelete: () => void;
+  dismissPriceHit: (tradeId: string) => void;
+  rearmPriceAlert: (tradeId: string) => Promise<void>;
+  setPriceAlertDirection: (
+    tradeId: string,
+    direction: PriceAlertDirection
+  ) => Promise<void>;
+  checkWatchlistPricesNow: () => Promise<{
+    checkedCount: number;
+    triggeredCount: number;
+  }>;
   importBackup: (
     backup: Pick<HoldMyStockBackup, 'trades' | 'notes' | 'settings' | 'eventAlerts'>,
     mode: 'merge' | 'replace'
@@ -86,46 +120,80 @@ export function TradesProvider({ children }: { children: React.ReactNode }) {
   const [quotesLoading, setQuotesLoading] = useState(false);
   const [recoveredFromSafeCopy, setRecoveredFromSafeCopy] = useState(false);
   const [lastDeleted, setLastDeleted] = useState<DeletedSnapshot | null>(null);
+  const [watchlistAlertStates, setWatchlistAlertStates] = useState<
+    Record<string, WatchlistAlertState>
+  >({});
+  const [recentPriceHits, setRecentPriceHits] = useState<TriggeredWatchlistAlert[]>([]);
+  const [lastPriceCheckAt, setLastPriceCheckAt] = useState<number | null>(null);
+  const tradesRef = useRef<Trade[]>([]);
+  tradesRef.current = trades;
+  const quotesRef = useRef<Record<string, QuoteSnapshot>>({});
+  quotesRef.current = quotes;
 
-  const loadQuotesForTrades = useCallback(async (items: Trade[], force = false) => {
-    const activeSymbols = Array.from(
-      new Set(
-        items
-          .filter((t) => t.status === 'open' || t.status === 'watching')
-          .map((t) => t.symbol)
-      )
-    );
-    if (activeSymbols.length === 0) return;
+  const recordTriggeredHits = useCallback((hits: TriggeredWatchlistAlert[]) => {
+    if (hits.length === 0) return;
+    setRecentPriceHits((prev) => {
+      const map = new Map(prev.map((h) => [h.trade.id, h]));
+      for (const hit of hits) {
+        map.set(hit.trade.id, hit);
+      }
+      return Array.from(map.values());
+    });
+  }, []);
 
-    setQuotesLoading(true);
-    try {
-      const latest = await fetchQuotes(activeSymbols, force);
-      if (Object.keys(latest).length > 0) {
-        setQuotes((prev) => ({ ...prev, ...latest }));
-        const saved = await saveCachedQuotes(latest);
-        setQuotesUpdatedAt(saved.updatedAt ?? Date.now());
-        setQuotesFromCache(false);
-        setQuotesOffline(false);
-      } else {
+  const loadQuotesForTrades = useCallback(
+    async (items: Trade[], force = false) => {
+      const activeSymbols = Array.from(
+        new Set(
+          items
+            .filter((t) => t.status === 'open' || t.status === 'watching')
+            .map((t) => t.symbol)
+        )
+      );
+      if (activeSymbols.length === 0) return;
+
+      setQuotesLoading(true);
+      try {
+        const latest = await fetchQuotes(activeSymbols, force);
+        if (Object.keys(latest).length > 0) {
+          const mergedQuotes = { ...quotesRef.current, ...latest };
+          setQuotes(mergedQuotes);
+          const saved = await saveCachedQuotes(latest);
+          setQuotesUpdatedAt(saved.updatedAt ?? Date.now());
+          setQuotesFromCache(false);
+          setQuotesOffline(false);
+
+          const check = await evaluateAndNotifyWatchlistAlerts(items, mergedQuotes);
+          setWatchlistAlertStates(check.states);
+          setLastPriceCheckAt(check.checkedAt);
+          recordTriggeredHits(check.triggered);
+        } else {
+          setQuotesOffline(true);
+          setQuotesFromCache(true);
+        }
+      } catch {
         setQuotesOffline(true);
         setQuotesFromCache(true);
+      } finally {
+        setQuotesLoading(false);
       }
-    } catch {
-      setQuotesOffline(true);
-      setQuotesFromCache(true);
-    } finally {
-      setQuotesLoading(false);
-    }
-  }, []);
+    },
+    [recordTriggeredHits]
+  );
 
   const refreshAll = useCallback(
     async (forceQuotes = false) => {
       try {
-        const [recovered, cachedQuotes] = await Promise.all([
-          ensureRecoveredFromSafeCopy(),
-          loadCachedQuotes(),
-        ]);
+        const [recovered, cachedQuotes, savedAlertStates, lastCheck] =
+          await Promise.all([
+            ensureRecoveredFromSafeCopy(),
+            loadCachedQuotes(),
+            loadWatchlistAlertStates(),
+            loadLastWatchlistCheckAt(),
+          ]);
         if (recovered) setRecoveredFromSafeCopy(true);
+        setWatchlistAlertStates(savedAlertStates);
+        setLastPriceCheckAt(lastCheck);
         if (Object.keys(cachedQuotes.quotes).length > 0) {
           setQuotes((prev) =>
             Object.keys(prev).length > 0 ? { ...cachedQuotes.quotes, ...prev } : cachedQuotes.quotes
@@ -149,40 +217,123 @@ export function TradesProvider({ children }: { children: React.ReactNode }) {
     void refreshAll(false);
   }, [refreshAll]);
 
-  const addTrade = useCallback(async (input: CreateTradeInput): Promise<Trade> => {
-    const created = await createTrade(input);
+  const hasArmedWatchlistAlerts = trades.some(
+    (t) => t.status === 'watching' && t.reminderEnabled && t.buyPrice > 0
+  );
 
-    let finalTrade = created;
-    if (created.status === 'open' && created.reminderEnabled) {
-      const reminderId = await scheduleSellReminder({
-        tradeId: created.id,
-        symbol: created.symbol,
-        buyPrice: created.buyPrice,
-        buyReason: created.buyReason,
-        estimatedSellAt: created.estimatedSellAt,
-        reminderHour: settings.reminderHour,
-        leadDays: settings.reminderLeadDays,
-      });
-      if (reminderId) {
-        const patched = await updateTrade(created.id, { reminderId });
-        if (patched) finalTrade = patched;
+  // Sync Android/iOS periodic background task whenever armed watchlist count changes
+  useEffect(() => {
+    void syncWatchlistBackgroundTask(hasArmedWatchlistAlerts);
+  }, [hasArmedWatchlistAlerts]);
+
+  // Foreground poll (every 5m) + check immediately on app resume when watchlist alerts are armed
+  useEffect(() => {
+    if (!hasArmedWatchlistAlerts) return;
+
+    const checkWatchingOnly = async () => {
+      const currentTrades = tradesRef.current;
+      const watchSymbols = Array.from(
+        new Set(
+          currentTrades
+            .filter((t) => t.status === 'watching' && t.reminderEnabled)
+            .map((t) => t.symbol)
+        )
+      );
+      if (watchSymbols.length === 0) return;
+      try {
+        const fresh = await fetchQuotes(watchSymbols, true);
+        if (Object.keys(fresh).length > 0) {
+          const merged = { ...quotesRef.current, ...fresh };
+          setQuotes(merged);
+          await saveCachedQuotes(fresh);
+          setQuotesUpdatedAt(Date.now());
+          const check = await evaluateAndNotifyWatchlistAlerts(currentTrades, merged);
+          setWatchlistAlertStates(check.states);
+          setLastPriceCheckAt(check.checkedAt);
+          recordTriggeredHits(check.triggered);
+        }
+      } catch {
+        // Silent background retry on next tick
       }
-    }
+    };
 
-    setTrades((prev) => [finalTrade, ...prev]);
+    const interval = setInterval(() => {
+      void checkWatchingOnly();
+    }, 5 * 60 * 1000);
 
-    void fetchQuote(finalTrade.symbol, false)
-      .then(async (q) => {
-        setQuotes((prev) => ({ ...prev, [q.symbol]: q }));
-        const saved = await saveCachedQuotes({ [q.symbol]: q });
-        setQuotesUpdatedAt(saved.updatedAt ?? Date.now());
-        setQuotesFromCache(false);
-        setQuotesOffline(false);
-      })
-      .catch(() => {});
+    let lastAppState: string = AppState.currentState ?? 'active';
+    const sub = AppState.addEventListener('change', (nextState) => {
+      if (lastAppState !== 'active' && nextState === 'active') {
+        void checkWatchingOnly();
+      }
+      lastAppState = nextState;
+    });
 
-    return finalTrade;
-  }, [settings.reminderHour, settings.reminderLeadDays]);
+    return () => {
+      clearInterval(interval);
+      sub.remove();
+    };
+  }, [hasArmedWatchlistAlerts, recordTriggeredHits]);
+
+  const addTrade = useCallback(
+    async (
+      input: CreateTradeInput,
+      options?: { priceAlertDirection?: PriceAlertDirection }
+    ): Promise<Trade> => {
+      const created = await createTrade(input);
+
+      let finalTrade = created;
+      if (created.status === 'open' && created.reminderEnabled) {
+        const reminderId = await scheduleSellReminder({
+          tradeId: created.id,
+          symbol: created.symbol,
+          buyPrice: created.buyPrice,
+          buyReason: created.buyReason,
+          estimatedSellAt: created.estimatedSellAt,
+          reminderHour: settings.reminderHour,
+          leadDays: settings.reminderLeadDays,
+        });
+        if (reminderId) {
+          const patched = await updateTrade(created.id, { reminderId });
+          if (patched) finalTrade = patched;
+        }
+      } else if (created.status === 'watching' && created.reminderEnabled) {
+        void ensureNotificationPermission();
+        const seeded = await seedWatchlistAlertState(
+          created,
+          options?.priceAlertDirection
+        );
+        setWatchlistAlertStates(seeded);
+      }
+
+      const nextTrades = [finalTrade, ...tradesRef.current];
+      setTrades(nextTrades);
+
+      void fetchQuote(finalTrade.symbol, false)
+        .then(async (q) => {
+          const mergedQuotes = { ...quotesRef.current, [q.symbol]: q };
+          setQuotes(mergedQuotes);
+          const saved = await saveCachedQuotes({ [q.symbol]: q });
+          setQuotesUpdatedAt(saved.updatedAt ?? Date.now());
+          setQuotesFromCache(false);
+          setQuotesOffline(false);
+
+          if (finalTrade.status === 'watching' && finalTrade.reminderEnabled) {
+            const check = await evaluateAndNotifyWatchlistAlerts(
+              nextTrades,
+              mergedQuotes
+            );
+            setWatchlistAlertStates(check.states);
+            setLastPriceCheckAt(check.checkedAt);
+            recordTriggeredHits(check.triggered);
+          }
+        })
+        .catch(() => {});
+
+      return finalTrade;
+    },
+    [settings.reminderHour, settings.reminderLeadDays, recordTriggeredHits]
+  );
 
   const editTrade = useCallback(
     async (id: string, patch: UpdateTradeInput): Promise<Trade | null> => {
@@ -215,11 +366,26 @@ export function TradesProvider({ children }: { children: React.ReactNode }) {
 
       const updated = await updateTrade(id, nextPatch);
       if (updated) {
-        setTrades((prev) => prev.map((t) => (t.id === id ? updated : t)));
+        const nextTrades = tradesRef.current.map((t) =>
+          t.id === id ? updated : t
+        );
+        setTrades(nextTrades);
+        if (updated.status === 'watching') {
+          if (updated.reminderEnabled) {
+            void ensureNotificationPermission();
+          }
+          const check = await evaluateAndNotifyWatchlistAlerts(
+            nextTrades,
+            quotesRef.current
+          );
+          setWatchlistAlertStates(check.states);
+          setLastPriceCheckAt(check.checkedAt);
+          recordTriggeredHits(check.triggered);
+        }
       }
       return updated;
     },
-    [trades, settings.reminderHour, settings.reminderLeadDays]
+    [trades, settings.reminderHour, settings.reminderLeadDays, recordTriggeredHits]
   );
 
   const markTradeClosed = useCallback(
@@ -257,7 +423,16 @@ export function TradesProvider({ children }: { children: React.ReactNode }) {
         reminderId,
       });
       if (converted) {
-        setTrades((prev) => prev.map((t) => (t.id === id ? converted : t)));
+        const nextTrades = tradesRef.current.map((t) =>
+          t.id === id ? converted : t
+        );
+        setTrades(nextTrades);
+        setRecentPriceHits((prev) => prev.filter((h) => h.trade.id !== id));
+        const check = await evaluateAndNotifyWatchlistAlerts(
+          nextTrades,
+          quotesRef.current
+        );
+        setWatchlistAlertStates(check.states);
       }
       return converted;
     },
@@ -307,6 +482,64 @@ export function TradesProvider({ children }: { children: React.ReactNode }) {
   const clearLastDelete = useCallback(() => {
     setLastDeleted(null);
   }, []);
+
+  const dismissPriceHit = useCallback((tradeId: string) => {
+    setRecentPriceHits((prev) => prev.filter((h) => h.trade.id !== tradeId));
+  }, []);
+
+  const rearmPriceAlert = useCallback(async (tradeId: string) => {
+    const next = await rearmWatchlistAlertState(tradeId);
+    setWatchlistAlertStates(next);
+    setRecentPriceHits((prev) => prev.filter((h) => h.trade.id !== tradeId));
+  }, []);
+
+  const setPriceAlertDirection = useCallback(
+    async (tradeId: string, direction: PriceAlertDirection) => {
+      const target = tradesRef.current.find((t) => t.id === tradeId);
+      if (!target) return;
+      const saved = await saveWatchlistAlertDirection(target, direction);
+      setWatchlistAlertStates(saved);
+      setRecentPriceHits((prev) => prev.filter((h) => h.trade.id !== tradeId));
+      const check = await evaluateAndNotifyWatchlistAlerts(
+        tradesRef.current,
+        quotesRef.current
+      );
+      setWatchlistAlertStates(check.states);
+      setLastPriceCheckAt(check.checkedAt);
+      recordTriggeredHits(check.triggered);
+    },
+    [recordTriggeredHits]
+  );
+
+  const checkWatchlistPricesNow = useCallback(async (): Promise<{
+    checkedCount: number;
+    triggeredCount: number;
+  }> => {
+    const armed = tradesRef.current.filter(
+      (t) => t.status === 'watching' && t.reminderEnabled && t.buyPrice > 0
+    );
+    const symbols = Array.from(new Set(armed.map((t) => t.symbol)));
+    if (symbols.length === 0) {
+      return { checkedCount: 0, triggeredCount: 0 };
+    }
+    const fresh = await fetchQuotes(symbols, true);
+    const merged = { ...quotesRef.current, ...fresh };
+    if (Object.keys(fresh).length > 0) {
+      setQuotes(merged);
+      await saveCachedQuotes(fresh);
+      setQuotesUpdatedAt(Date.now());
+      setQuotesFromCache(false);
+      setQuotesOffline(false);
+    }
+    const check = await evaluateAndNotifyWatchlistAlerts(tradesRef.current, merged);
+    setWatchlistAlertStates(check.states);
+    setLastPriceCheckAt(check.checkedAt);
+    recordTriggeredHits(check.triggered);
+    return {
+      checkedCount: armed.length,
+      triggeredCount: check.triggered.length,
+    };
+  }, [recordTriggeredHits]);
 
   const importBackup = useCallback(
     async (
@@ -488,6 +721,9 @@ export function TradesProvider({ children }: { children: React.ReactNode }) {
         quotesLoading,
         recoveredFromSafeCopy,
         lastDeleted,
+        watchlistAlertStates,
+        recentPriceHits,
+        lastPriceCheckAt,
         refreshAll,
         addTrade,
         editTrade,
@@ -497,6 +733,10 @@ export function TradesProvider({ children }: { children: React.ReactNode }) {
         removeTrade,
         undoLastDelete,
         clearLastDelete,
+        dismissPriceHit,
+        rearmPriceAlert,
+        setPriceAlertDirection,
+        checkWatchlistPricesNow,
         importBackup,
         seedSamplePortfolio,
         seedSampleClosedTrades,

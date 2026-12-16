@@ -28,6 +28,7 @@ import {
   buildCachedRadarSnapshot,
   formatFreshnessBadge,
 } from '@/utils/marketCache';
+import { describePriceAlertCondition } from '@/utils/priceAlerts';
 import { calculatePnl, getSellCountdown } from '@/utils/pricing';
 
 const ALLOCATION_PALETTE = [
@@ -63,6 +64,9 @@ export default function HoldingsScreen() {
     loading,
     quotesLoading,
     lastDeleted,
+    watchlistAlertStates,
+    recentPriceHits,
+    dismissPriceHit,
     refreshAll,
     undoLastDelete,
     clearLastDelete,
@@ -338,6 +342,39 @@ export default function HoldingsScreen() {
                 </Text>
               </Pressable>
             </View>
+
+            {/* Watchlist Target Price Hit Alert Banners */}
+            {recentPriceHits.map((hit) => (
+              <Pressable
+                key={hit.trade.id}
+                onPress={() =>
+                  router.push({
+                    pathname: '/trade/[id]',
+                    params: { id: hit.trade.id },
+                  })
+                }
+                style={[
+                  styles.catalystBanner,
+                  { backgroundColor: c.profitBg, borderColor: c.profit },
+                ]}>
+                <Ionicons name="notifications" size={16} color={c.profit} />
+                <Text
+                  numberOfLines={2}
+                  style={[styles.catalystText, { color: c.profit }]}>
+                  {hit.trade.symbol} hit {formatCurrency(hit.livePrice)} (target{' '}
+                  {describePriceAlertCondition(hit.targetPrice, hit.direction)}) — tap to buy
+                </Text>
+                <Pressable
+                  onPress={(e) => {
+                    e.stopPropagation();
+                    dismissPriceHit(hit.trade.id);
+                  }}
+                  hitSlop={8}
+                  accessibilityLabel={`Dismiss ${hit.trade.symbol} price hit alert`}>
+                  <Ionicons name="close" size={16} color={c.profit} />
+                </Pressable>
+              </Pressable>
+            ))}
 
             {(openTrades.length > 0 || watchingTrades.length > 0) && (
               <View style={styles.metaBar}>
@@ -805,6 +842,7 @@ export default function HoldingsScreen() {
           <TradeCard
             trade={item}
             quote={quotes[item.symbol]}
+            alertState={watchlistAlertStates[item.id]}
             onPress={() =>
               router.push({
                 pathname: '/trade/[id]',

@@ -13,6 +13,12 @@ import {
   formatPercent,
 } from '@/utils/format';
 import {
+  describePriceAlertCondition,
+  inferWatchlistAlertDirection,
+  isPriceAlertHit,
+  type WatchlistAlertState,
+} from '@/utils/priceAlerts';
+import {
   calculateBreakEvenPrice,
   calculatePnl,
   getDaysHeld,
@@ -23,10 +29,11 @@ import {
 interface TradeCardProps {
   trade: Trade;
   quote?: QuoteSnapshot;
+  alertState?: WatchlistAlertState;
   onPress: () => void;
 }
 
-export function TradeCard({ trade, quote, onPress }: TradeCardProps) {
+export function TradeCard({ trade, quote, alertState, onPress }: TradeCardProps) {
   const c = usePalette();
   const { settings, fontScale } = useSettings();
   const hideAmounts = settings.hideAmounts;
@@ -64,7 +71,15 @@ export function TradeCard({ trade, quote, onPress }: TradeCardProps) {
     isWatching && comparePrice !== null && comparePrice !== undefined && trade.buyPrice > 0
       ? ((comparePrice - trade.buyPrice) / trade.buyPrice) * 100
       : null;
-  const inBuyZone = entryGapPct !== null && entryGapPct <= 0;
+  const watchDirection = isWatching
+    ? alertState?.direction ??
+      inferWatchlistAlertDirection(trade.buyPrice, trade.marketPriceAtBuy)
+    : 'at_or_below';
+  const inBuyZone =
+    isWatching &&
+    comparePrice !== null &&
+    comparePrice !== undefined &&
+    isPriceAlertHit(comparePrice, trade.buyPrice, watchDirection);
 
   const isUp = pnl !== null ? pnl.changePercent >= 0 : true;
   const pnlColor = isUp ? c.profit : c.loss;
@@ -149,7 +164,7 @@ export function TradeCard({ trade, quote, onPress }: TradeCardProps) {
                       { color: inBuyZone ? c.profit : c.textSecondary },
                     ]}>
                     {inBuyZone
-                      ? `In buy zone (${formatPercent(entryGapPct)})`
+                      ? `Target hit (${formatPercent(entryGapPct)})`
                       : `${formatPercent(entryGapPct)} vs entry`}
                   </Text>
                 </View>
@@ -337,10 +352,58 @@ export function TradeCard({ trade, quote, onPress }: TradeCardProps) {
       <View style={styles.footerRow}>
         {isWatching ? (
           <>
-            <View style={[styles.countdownPill, { backgroundColor: c.accentSoft }]}>
-              <Ionicons name="radio-outline" size={13} color={c.accent} />
-              <Text style={[styles.countdownText, { color: c.accent }]}>
-                Radar tracking news & events
+            <View
+              style={[
+                styles.countdownPill,
+                {
+                  backgroundColor:
+                    inBuyZone || alertState?.lastTriggeredAt
+                      ? c.profitBg
+                      : trade.reminderEnabled
+                        ? c.accentSoft
+                        : c.surfaceAlt,
+                },
+              ]}>
+              <Ionicons
+                name={
+                  inBuyZone || alertState?.lastTriggeredAt
+                    ? 'notifications'
+                    : trade.reminderEnabled
+                      ? 'notifications-outline'
+                      : 'radio-outline'
+                }
+                size={13}
+                color={
+                  inBuyZone || alertState?.lastTriggeredAt
+                    ? c.profit
+                    : trade.reminderEnabled
+                      ? c.accent
+                      : c.textSecondary
+                }
+              />
+              <Text
+                style={[
+                  styles.countdownText,
+                  {
+                    color:
+                      inBuyZone || alertState?.lastTriggeredAt
+                        ? c.profit
+                        : trade.reminderEnabled
+                          ? c.accent
+                          : c.textSecondary,
+                  },
+                ]}>
+                {inBuyZone || alertState?.lastTriggeredAt
+                  ? `Target hit! (${describePriceAlertCondition(
+                      trade.buyPrice,
+                      watchDirection
+                    )})`
+                  : trade.reminderEnabled
+                    ? `Alert ${describePriceAlertCondition(
+                        trade.buyPrice,
+                        watchDirection
+                      )}`
+                    : 'Price alert off'}
               </Text>
             </View>
             <Text style={[styles.daysHeld, { color: c.accent }]}>
