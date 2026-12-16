@@ -585,6 +585,7 @@ export default function LogBuyScreen() {
                   { label: 'Now', days: 0 },
                   { label: '1D ago', days: 1 },
                   { label: '1W ago', days: 7 },
+                  { label: '1M ago', days: 30 },
                 ].map((s) => (
                   <Pressable
                     key={s.label}
@@ -978,12 +979,14 @@ const styles = StyleSheet.create({
   },
   sectionHeaderRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     justifyContent: 'space-between',
     alignItems: 'center',
     gap: 8,
   },
   shortcutRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     gap: 6,
   },
   tinyChip: {

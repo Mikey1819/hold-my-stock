@@ -49,6 +49,7 @@ import type {
   StockNewsItem,
   TradeNote,
 } from '@/types/trade';
+import { getExitAdherence } from '@/utils/analytics';
 import { computeHoldProgress } from '@/utils/chartSeries';
 import {
   formatCurrency,
@@ -117,6 +118,8 @@ export default function TradeDetailScreen() {
   const [sellAt, setSellAt] = useState<number>(() => Date.now());
   const [sellPriceText, setSellPriceText] = useState('');
   const [sellReflection, setSellReflection] = useState('');
+  const [syncingSellPrice, setSyncingSellPrice] = useState(false);
+  const [sellSyncHint, setSellSyncHint] = useState<string | null>(null);
 
   // Edit Thesis / Buy Receipt / Sell Plan Modal
   const [editModalVisible, setEditModalVisible] = useState(false);
@@ -286,8 +289,38 @@ export default function TradeDetailScreen() {
       activeQuote ? activeQuote.price.toFixed(2) : trade.buyPrice.toFixed(2)
     );
     setSellReflection('');
+    setSellSyncHint(activeQuote ? 'Pre-filled with latest US quote' : null);
     setCloseModalVisible(true);
   };
+
+  const handleSyncSellPrice = async (targetMs: number = sellAt) => {
+    setSyncingSellPrice(true);
+    setSellSyncHint(null);
+    try {
+      const res = await fetchPriceAtTimestamp(trade.symbol, targetMs);
+      setSellPriceText(res.price.toFixed(2));
+      setSellSyncHint(`Synced · ${res.note}`);
+    } catch {
+      setSellSyncHint('Could not fetch price — enter your fill price manually.');
+    } finally {
+      setSyncingSellPrice(false);
+    }
+  };
+
+  const parsedSellPreviewPrice = parseNumericInput(sellPriceText);
+  const closePnlPreview =
+    Number.isFinite(parsedSellPreviewPrice) && parsedSellPreviewPrice > 0
+      ? calculatePnl(trade.buyPrice, parsedSellPreviewPrice, trade.shares)
+      : null;
+  const closeAdherencePreview = getExitAdherence({
+    ...trade,
+    status: 'closed',
+    sellAt,
+  });
+  const closeTargetHit =
+    trade.targetSellPrice !== null &&
+    Number.isFinite(parsedSellPreviewPrice) &&
+    parsedSellPreviewPrice >= trade.targetSellPrice;
 
   const handleConfirmClose = async () => {
     const price = parseNumericInput(sellPriceText);
@@ -1160,12 +1193,29 @@ export default function TradeDetailScreen() {
               Close {trade.symbol} Position
             </Text>
 
-            <Text style={[styles.fieldLabel, { color: c.textSecondary }]}>
-              Sell Date & Time
-            </Text>
+            <View style={styles.syncLabelRow}>
+              <Text style={[styles.fieldLabel, { color: c.textSecondary }]}>
+                Sell Date & Time
+              </Text>
+              <Pressable
+                onPress={() => void handleSyncSellPrice(sellAt)}
+                disabled={syncingSellPrice}
+                style={[styles.syncPill, { backgroundColor: c.accentSoft }]}>
+                {syncingSellPrice ? (
+                  <ActivityIndicator size="small" color={c.accent} />
+                ) : (
+                  <>
+                    <Ionicons name="refresh" size={12} color={c.accent} />
+                    <Text style={[styles.syncPillText, { color: c.accent }]}>
+                      Sync price
+                    </Text>
+                  </>
+                )}
+              </Pressable>
+            </View>
             <DateTimeField
               valueMs={sellAt}
-              onChange={setSellAt}
+              onChange={(ms) => setSellAt(Math.min(ms, Date.now()))}
               includeTime
               maximumDate={new Date()}
             />
@@ -1188,6 +1238,60 @@ export default function TradeDetailScreen() {
                 },
               ]}
             />
+            {sellSyncHint && (
+              <Text style={[styles.syncHintText, { color: c.accent }]}>
+                {sellSyncHint}
+              </Text>
+            )}
+
+            {closePnlPreview && (
+              <View
+                style={[
+                  styles.avgPreviewBox,
+                  {
+                    backgroundColor:
+                      closePnlPreview.changePercent >= 0 ? c.profitBg : c.lossBg,
+                    borderColor:
+                      closePnlPreview.changePercent >= 0 ? c.profit : c.loss,
+                  },
+                ]}>
+                <Text
+                  style={[
+                    styles.metaLabel,
+                    {
+                      color:
+                        closePnlPreview.changePercent >= 0 ? c.profit : c.loss,
+                    },
+                  ]}>
+                  REALIZED OUTCOME PREVIEW
+                </Text>
+                <Text
+                  style={[
+                    styles.avgPreviewMain,
+                    {
+                      color:
+                        closePnlPreview.changePercent >= 0 ? c.profit : c.loss,
+                    },
+                  ]}>
+                  {formatPercent(closePnlPreview.changePercent)}
+                  {closePnlPreview.dollarPnl !== null
+                    ? settings.hideAmounts
+                      ? ' (••••)'
+                      : ` (${formatCurrency(closePnlPreview.dollarPnl, true)})`
+                    : ''}
+                </Text>
+                <Text
+                  style={{
+                    color:
+                      closePnlPreview.changePercent >= 0 ? c.profit : c.loss,
+                    fontSize: 12,
+                    fontWeight: '600',
+                  }}>
+                  {closeAdherencePreview ? closeAdherencePreview.label : ''}
+                  {closeTargetHit ? ' · Target price reached!' : ''}
+                </Text>
+              </View>
+            )}
 
             <Text style={[styles.fieldLabel, { color: c.textSecondary, marginTop: 10 }]}>
               Did your buy thesis play out? (optional)
