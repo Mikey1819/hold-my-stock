@@ -112,9 +112,14 @@ export function isWebFallback(): boolean {
 export async function getDb(): Promise<SQLite.SQLiteDatabase> {
   if (!dbPromise) {
     dbPromise = (async () => {
-      const db = await SQLite.openDatabaseAsync(DB_NAME);
-      await runMigrations(db);
-      return db;
+      try {
+        const db = await SQLite.openDatabaseAsync(DB_NAME);
+        await runMigrations(db);
+        return db;
+      } catch (err) {
+        dbPromise = null;
+        throw err;
+      }
     })();
   }
   return dbPromise;

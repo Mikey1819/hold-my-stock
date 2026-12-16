@@ -126,6 +126,9 @@ jobs:
           fi
           echo "Signing key verified."
 
+      - name: Verify APK runtime DEX & bundle integrity
+        run: node tests/apk-smoke-check.mjs HoldMyStock.apk
+
       - name: Verify in-place update keeps your data
         if: steps.old.outputs.found == 'true'
         run: node tests/update-check.mjs old-release/HoldMyStock.apk HoldMyStock.apk

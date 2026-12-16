@@ -59,39 +59,46 @@ export async function evaluateAndNotifyWatchlistAlerts(
 
 // Global-scope background task definition (required by Expo TaskManager so Android
 // WorkManager can execute periodic checks even when the app is closed).
-if (Platform.OS !== 'web' && !TaskManager.isTaskDefined(WATCHLIST_PRICE_TASK)) {
-  TaskManager.defineTask(WATCHLIST_PRICE_TASK, async () => {
-    try {
-      await initNotifications();
-      const trades = await listTrades();
-      const armedSymbols = Array.from(
-        new Set(
-          trades
-            .filter(
-              (t) => t.status === 'watching' && t.reminderEnabled && t.buyPrice > 0
+// Guarded with try/catch so a native module hiccup can never crash app launch.
+if (Platform.OS !== 'web') {
+  try {
+    if (!TaskManager.isTaskDefined(WATCHLIST_PRICE_TASK)) {
+      TaskManager.defineTask(WATCHLIST_PRICE_TASK, async () => {
+        try {
+          await initNotifications();
+          const trades = await listTrades();
+          const armedSymbols = Array.from(
+            new Set(
+              trades
+                .filter(
+                  (t) => t.status === 'watching' && t.reminderEnabled && t.buyPrice > 0
+                )
+                .map((t) => t.symbol)
             )
-            .map((t) => t.symbol)
-        )
-      );
+          );
 
-      if (armedSymbols.length === 0) {
-        await saveLastWatchlistCheckAt(Date.now());
-        return BackgroundTask.BackgroundTaskResult.Success;
-      }
+          if (armedSymbols.length === 0) {
+            await saveLastWatchlistCheckAt(Date.now());
+            return BackgroundTask.BackgroundTaskResult.Success;
+          }
 
-      const freshQuotes = await fetchQuotes(armedSymbols, true);
-      if (Object.keys(freshQuotes).length > 0) {
-        await saveCachedQuotes(freshQuotes);
-        await evaluateAndNotifyWatchlistAlerts(trades, freshQuotes);
-      } else {
-        await saveLastWatchlistCheckAt(Date.now());
-      }
+          const freshQuotes = await fetchQuotes(armedSymbols, true);
+          if (Object.keys(freshQuotes).length > 0) {
+            await saveCachedQuotes(freshQuotes);
+            await evaluateAndNotifyWatchlistAlerts(trades, freshQuotes);
+          } else {
+            await saveLastWatchlistCheckAt(Date.now());
+          }
 
-      return BackgroundTask.BackgroundTaskResult.Success;
-    } catch {
-      return BackgroundTask.BackgroundTaskResult.Failed;
+          return BackgroundTask.BackgroundTaskResult.Success;
+        } catch {
+          return BackgroundTask.BackgroundTaskResult.Failed;
+        }
+      });
     }
-  });
+  } catch {
+    // Non-fatal: background price checks stay inactive if TaskManager is unavailable
+  }
 }
 
 /**

@@ -11,7 +11,11 @@ import { TradesProvider } from '@/hooks/use-trades';
 // Ensure Android background watchlist price-check task is defined in global scope at load time
 import '@/services/watchlistMonitor';
 
-SplashScreen.preventAutoHideAsync().catch(() => {});
+try {
+  SplashScreen.preventAutoHideAsync().catch(() => {});
+} catch {
+  // Non-fatal if splash screen module is unavailable
+}
 
 function AppShell() {
   const { resolvedScheme, palette: colors } = useSettings();
@@ -27,20 +31,41 @@ function AppShell() {
   // Open the specific trade when user taps a price-hit or sell-date notification on their phone
   useEffect(() => {
     if (Platform.OS === 'web') return;
-    const handleResponse = (response: Notifications.NotificationResponse | null) => {
-      const tradeId = response?.notification?.request?.content?.data?.tradeId;
-      if (typeof tradeId === 'string' && tradeId.length > 0) {
-        router.push({ pathname: '/trade/[id]', params: { id: tradeId } });
+    let sub: { remove: () => void } | null = null;
+
+    try {
+      const handleResponse = (response: Notifications.NotificationResponse | null) => {
+        try {
+          const tradeId = response?.notification?.request?.content?.data?.tradeId;
+          if (typeof tradeId === 'string' && tradeId.length > 0) {
+            router.push({ pathname: '/trade/[id]', params: { id: tradeId } });
+          }
+        } catch {
+          // Ignore malformed notification payloads
+        }
+      };
+
+      if (typeof Notifications.getLastNotificationResponse === 'function') {
+        handleResponse(Notifications.getLastNotificationResponse());
+      } else if (typeof Notifications.getLastNotificationResponseAsync === 'function') {
+        void Notifications.getLastNotificationResponseAsync()
+          .then(handleResponse)
+          .catch(() => {});
       }
-    };
 
-    void Notifications.getLastNotificationResponseAsync()
-      .then(handleResponse)
-      .catch(() => {});
+      if (typeof Notifications.addNotificationResponseReceivedListener === 'function') {
+        sub = Notifications.addNotificationResponseReceivedListener(handleResponse);
+      }
+    } catch {
+      // Never block app launch if notifications listener setup fails
+    }
 
-    const sub = Notifications.addNotificationResponseReceivedListener(handleResponse);
     return () => {
-      sub.remove();
+      try {
+        sub?.remove();
+      } catch {
+        // Ignore cleanup errors
+      }
     };
   }, [router]);
 
@@ -127,7 +152,11 @@ function AppShell() {
 
 export default function RootLayout() {
   useEffect(() => {
-    SplashScreen.hideAsync().catch(() => {});
+    try {
+      SplashScreen.hideAsync().catch(() => {});
+    } catch {
+      // Non-fatal
+    }
   }, []);
 
   return (

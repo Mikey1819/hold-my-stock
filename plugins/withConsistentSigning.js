@@ -1,9 +1,28 @@
-const { withAppBuildGradle, withAndroidManifest } = require('expo/config-plugins');
+const fs = require('node:fs');
+const path = require('node:path');
+const {
+  withAndroidManifest,
+  withAppBuildGradle,
+  withDangerousMod,
+  withGradleProperties,
+} = require('expo/config-plugins');
 
 const KEYSTORE_BLOCK = `
 // HoldMyStock: consistent signing across PC and GitHub Actions so APK updates
 // install in-place and preserve the local SQLite database.
 def holdMyStockKeystore = System.getenv('DEBUG_KEYSTORE_PATH') ?: "\${System.getProperty('user.home')}/.android/debug.keystore"
+`;
+
+const EXTRA_PROGUARD_RULES = `
+# HoldMyStock: protect reflection-loaded Expo autolinking, SQLite v2, SecureStore,
+# SplashScreen, WorkManager, and gesture/screen packages if R8 is ever enabled.
+-keep class expo.modules.ExpoModulesPackageList { *; }
+-keep class expo.modules.ExpoModulesV2ModuleList { *; }
+-keep class expo.modules.** { *; }
+-keep class io.github.expo.** { *; }
+-keep class androidx.work.** { *; }
+-keep class * extends androidx.room.RoomDatabase { *; }
+-keep class com.swmansion.** { *; }
 `;
 
 /**
@@ -57,6 +76,46 @@ function withConsistentSigning(config) {
     }
     return mod;
   });
+
+  // Disable R8 minification in release APKs: Expo SDK 58's default template enables
+  // R8 full-mode shrinking, which strips reflection-loaded expo.modules.ExpoModulesPackageList
+  // and Expo Modules v2 classes (causing an immediate crash on Android launch).
+  config = withGradleProperties(config, (mod) => {
+    const overrides = {
+      'android.enableMinifyInReleaseBuilds': 'false',
+      'android.enableShrinkResourcesInReleaseBuilds': 'false',
+    };
+    for (const [key, value] of Object.entries(overrides)) {
+      const existing = mod.modResults.find(
+        (item) => item.type === 'property' && item.key === key
+      );
+      if (existing) {
+        existing.value = value;
+      } else {
+        mod.modResults.push({ type: 'property', key, value });
+      }
+    }
+    return mod;
+  });
+
+  // Defense-in-depth ProGuard keep rules in case minification is ever toggled on manually.
+  config = withDangerousMod(config, [
+    'android',
+    async (mod) => {
+      const proguardPath = path.join(
+        mod.modRequest.platformProjectRoot,
+        'app',
+        'proguard-rules.pro'
+      );
+      if (fs.existsSync(proguardPath)) {
+        const current = fs.readFileSync(proguardPath, 'utf8');
+        if (!current.includes('expo.modules.ExpoModulesPackageList')) {
+          fs.writeFileSync(proguardPath, `${current.trimEnd()}\n${EXTRA_PROGUARD_RULES}`, 'utf8');
+        }
+      }
+      return mod;
+    },
+  ]);
 
   return config;
 }

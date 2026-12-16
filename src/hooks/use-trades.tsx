@@ -205,6 +205,8 @@ export function TradesProvider({ children }: { children: React.ReactNode }) {
         setTrades(all);
         setLoading(false);
         await loadQuotesForTrades(all, forceQuotes);
+      } catch {
+        // Never allow an unhandled storage/network rejection to crash app launch
       } finally {
         setLoading(false);
       }
