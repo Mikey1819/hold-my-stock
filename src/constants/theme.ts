@@ -146,20 +146,3 @@ export function buildPalette(
     accentText: accentSet.accentText,
   };
 }
-
-export const Colors = {
-  light: {
-    text: Palette.light.text,
-    background: Palette.light.bg,
-    backgroundElement: Palette.light.surfaceAlt,
-    backgroundSelected: Palette.light.border,
-    textSecondary: Palette.light.textSecondary,
-  },
-  dark: {
-    text: Palette.dark.text,
-    background: Palette.dark.bg,
-    backgroundElement: Palette.dark.surfaceAlt,
-    backgroundSelected: Palette.dark.border,
-    textSecondary: Palette.dark.textSecondary,
-  },
-} as const;

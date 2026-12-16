@@ -431,7 +431,7 @@ export default function RadarScreen() {
         contentContainerStyle={styles.filterRow}>
         {(
           [
-            ['all', 'All Events'],
+            ['all', 'All'],
             [
               'before_sell',
               beforeSellCount > 0 ? `Before Sell (${beforeSellCount})` : 'Before Sell',
@@ -618,11 +618,11 @@ const styles = StyleSheet.create({
     fontSize: 13,
   },
   filterRow: {
-    gap: 7,
+    gap: 6,
     paddingBottom: 12,
   },
   filterChip: {
-    paddingHorizontal: 11,
+    paddingHorizontal: 10,
     paddingVertical: 5,
     borderRadius: 999,
     borderWidth: 1,

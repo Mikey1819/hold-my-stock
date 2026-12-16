@@ -1076,10 +1076,7 @@ export default function TradeDetailScreen() {
           </Text>
 
           {/* 1-tap Thesis Check-In Prompts */}
-          <ScrollView
-            horizontal
-            showsHorizontalScrollIndicator={false}
-            contentContainerStyle={styles.quickPromptRow}>
+          <View style={styles.quickPromptRow}>
             {QUICK_CHECKIN_PROMPTS.map((p) => (
               <Pressable
                 key={p.label}
@@ -1093,7 +1090,7 @@ export default function TradeDetailScreen() {
                 </Text>
               </Pressable>
             ))}
-          </ScrollView>
+          </View>
 
           <View style={styles.noteInputRow}>
             <TextInput
@@ -2152,6 +2149,8 @@ const styles = StyleSheet.create({
     fontWeight: '700',
   },
   quickPromptRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
     gap: 6,
     paddingBottom: 2,
   },

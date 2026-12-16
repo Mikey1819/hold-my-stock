@@ -49,18 +49,18 @@ hold-my-stock/
     │   ├── settings.tsx           # Personalization, trading/alert defaults, custom tags, APK updates, backup/restore
     │   ├── (tabs)/
     │   │   ├── _layout.tsx        # 4 bottom tabs + header Privacy eye & Settings options actions
-    │   │   ├── index.tsx          # Holdings dashboard (P/L strip, search/filter/sort, sample seeding, Undo bar)
-    │   │   ├── radar.tsx          # News & Upcoming Events Radar across open + alert-tracked holdings
-    │   │   ├── add.tsx            # Log Buy (ticker search, buy time <-> price auto-link, thesis, est. sell time)
-    │   │   └── history.tsx        # Closed trades summary (win rate, avg return, closed cards)
-    │   └── trade/[id].tsx         # Trade Detail (receipt, hold timeline, SVG price chart, events/news, notes, close/reopen)
-    ├── components/                # PascalCase UI components (TradeCard, EventCard, NewsCard, StockPriceChart, DateTimeField, ErrorBoundary)
-    ├── constants/theme.ts         # Palette (light/dark), 6 ACCENT_SWATCHES, buildPalette(scheme, accent)
-    ├── db/                        # camelCase storage (client.ts, client.web.ts, tradesRepo.ts, settingsRepo.ts)
+    │   │   ├── index.tsx          # Holdings & Watchlist dashboard (P/L, Next Catalyst, Portfolio Weights, search/sort/Undo)
+    │   │   ├── radar.tsx          # News & Upcoming Events Radar (keyword search, catalyst filters, persistent alerts)
+    │   │   ├── add.tsx            # Log Buy / Watchlist Idea (ticker search, quick picks, buy time <-> price, target upside)
+    │   │   └── history.tsx        # Closed trades analytics (win rate, tag scorecard, planned-vs-actual exit timing)
+    │   └── trade/[id].tsx         # Trade Detail (receipt, SVG price chart, Add Shares avg-in, events/news, quick check-ins)
+    ├── components/                # PascalCase UI (AppSwitch, TradeCard, EventCard, NewsCard, StockPriceChart, DateTimeField, ErrorBoundary)
+    ├── constants/theme.ts         # Palette (light/dark/oled), 6 ACCENT_SWATCHES, buildPalette(scheme, accent, oled)
+    ├── db/                        # camelCase storage (client.ts, client.web.ts, tradesRepo.ts, settingsRepo.ts, eventAlertsRepo.ts, marketCacheRepo.ts)
     ├── hooks/                     # kebab-case hooks/providers (use-settings.tsx, use-trades.tsx, use-palette.ts)
     ├── services/                  # camelCase I/O (http.ts, marketData.ts, newsAndEvents.ts, notifications.ts, backupStorage.ts)
     ├── types/                     # camelCase domain interfaces (trade.ts, settings.ts)
-    └── utils/                     # Pure, RN-free logic (pricing.ts, chartSeries.ts, backup.ts, format.ts, rss.ts)
+    └── utils/                     # Pure, RN-free logic (pricing.ts, analytics.ts, chartSeries.ts, marketCache.ts, backup.ts, format.ts, rss.ts)
 ```
 
 Path alias: `@/*` resolves to `./src/*` (`tsconfig.json`, strict mode). Always install Expo packages with `npx expo install <pkg>` (never raw `npm install <pkg>` for native modules).
