@@ -215,7 +215,18 @@ export default function HoldingsScreen() {
     });
   }, [openTrades, quotes, searchText, filterMode, sortMode, settings.dueSoonWindowDays]);
 
-  const activeList = viewMode === 'watchlist' ? watchingTrades : visibleTrades;
+  const visibleWatchlist = useMemo(() => {
+    const qLower = searchText.trim().toLowerCase();
+    if (!qLower) return watchingTrades;
+    return watchingTrades.filter((t) =>
+      [t.symbol, t.companyName, t.buyReason, ...t.thesisTags]
+        .join(' ')
+        .toLowerCase()
+        .includes(qLower)
+    );
+  }, [watchingTrades, searchText]);
+
+  const activeList = viewMode === 'watchlist' ? visibleWatchlist : visibleTrades;
   const freshness = formatFreshnessBadge({
     updatedAt: quotesUpdatedAt,
     fromCache: quotesFromCache,
@@ -335,6 +346,44 @@ export default function HoldingsScreen() {
                     {freshness.label}
                   </Text>
                   <Ionicons name="refresh-outline" size={12} color={c.accent} />
+                </Pressable>
+              </View>
+            )}
+
+            {viewMode === 'watchlist' && watchingTrades.length > 0 && (
+              <View style={styles.searchRow}>
+                <View
+                  style={[
+                    styles.searchBox,
+                    { backgroundColor: c.surface, borderColor: c.border },
+                  ]}>
+                  <Ionicons name="search" size={16} color={c.textMuted} />
+                  <TextInput
+                    value={searchText}
+                    onChangeText={setSearchText}
+                    placeholder="Search watchlist ideas..."
+                    placeholderTextColor={c.textMuted}
+                    style={[styles.searchInput, { color: c.text }]}
+                  />
+                  {searchText.length > 0 && (
+                    <Pressable onPress={() => setSearchText('')}>
+                      <Ionicons name="close-circle" size={16} color={c.textMuted} />
+                    </Pressable>
+                  )}
+                </View>
+
+                <Pressable
+                  onPress={() =>
+                    router.push({ pathname: '/(tabs)/add', params: { mode: 'watching' } })
+                  }
+                  style={[
+                    styles.sortBtn,
+                    { backgroundColor: c.accent, borderColor: c.accent },
+                  ]}>
+                  <Ionicons name="add" size={16} color={c.accentText} />
+                  <Text style={[styles.sortText, { color: c.accentText }]}>
+                    Idea
+                  </Text>
                 </Pressable>
               </View>
             )}

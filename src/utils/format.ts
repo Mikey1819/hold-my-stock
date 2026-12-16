@@ -61,3 +61,86 @@ export function generateId(prefix = 'id'): string {
   const time = Date.now().toString(36);
   return `${prefix}_${time}_${rand}`;
 }
+
+export interface ReceiptTradeLike {
+  symbol: string;
+  companyName: string;
+  status: 'open' | 'watching' | 'closed';
+  buyAt: number;
+  buyPrice: number;
+  shares: number | null;
+  buyReason: string;
+  thesisTags: string[];
+  estimatedSellAt: number;
+  estimatedSellLabel: string | null;
+  targetSellPrice: number | null;
+  sellAt: number | null;
+  sellPrice: number | null;
+  sellReflection: string | null;
+}
+
+/**
+ * Formats a shareable plain-text thesis receipt for Open, Watchlist, or Closed trades,
+ * omitting share counts & dollar P/L whenever Privacy Mode is enabled.
+ */
+export function formatTradeReceipt(
+  trade: ReceiptTradeLike,
+  options: { hideAmounts?: boolean; currentPrice?: number | null } = {}
+): string {
+  const hideAmounts = Boolean(options.hideAmounts);
+  const lines: (string | null)[] = [];
+
+  if (trade.status === 'watching') {
+    lines.push(`HoldMyStock Watchlist Idea — ${trade.symbol} (${trade.companyName})`);
+    lines.push(`Target Entry: ${formatCurrency(trade.buyPrice)}`);
+    if (options.currentPrice !== null && options.currentPrice !== undefined) {
+      lines.push(`Current Price: ${formatCurrency(options.currentPrice)}`);
+    }
+    lines.push(`Why I'm watching: ${trade.buyReason}`);
+  } else {
+    lines.push(`HoldMyStock Receipt — ${trade.symbol} (${trade.companyName})`);
+    const sharesSuffix =
+      !hideAmounts && trade.shares !== null && trade.shares > 0
+        ? ` (${trade.shares} shares)`
+        : '';
+    lines.push(
+      `Bought: ${formatCurrency(trade.buyPrice)} on ${formatDateTime(trade.buyAt)}${sharesSuffix}`
+    );
+    lines.push(`Why I bought: ${trade.buyReason}`);
+  }
+
+  if (trade.thesisTags.length > 0) {
+    lines.push(`Tags: ${trade.thesisTags.join(', ')}`);
+  }
+
+  lines.push(
+    `Planned Sell Date: ${formatDateShort(trade.estimatedSellAt)}${
+      trade.estimatedSellLabel ? ` (${trade.estimatedSellLabel})` : ''
+    }`
+  );
+
+  if (trade.targetSellPrice !== null) {
+    lines.push(`Target Price: ${formatCurrency(trade.targetSellPrice)}`);
+  }
+
+  if (trade.status === 'closed' && trade.sellPrice !== null) {
+    const pct =
+      trade.buyPrice > 0
+        ? ((trade.sellPrice - trade.buyPrice) / trade.buyPrice) * 100
+        : 0;
+    const dollarSuffix =
+      !hideAmounts && trade.shares !== null && trade.shares > 0
+        ? ` (${formatCurrency((trade.sellPrice - trade.buyPrice) * trade.shares, true)})`
+        : '';
+    lines.push(
+      `Sold: ${formatCurrency(trade.sellPrice)}${
+        trade.sellAt ? ` on ${formatDateShort(trade.sellAt)}` : ''
+      } · Return ${formatPercent(pct)}${dollarSuffix}`
+    );
+    if (trade.sellReflection) {
+      lines.push(`Reflection: ${trade.sellReflection}`);
+    }
+  }
+
+  return lines.filter((l): l is string => Boolean(l)).join('\n');
+}

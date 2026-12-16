@@ -95,3 +95,22 @@ export async function saveMarketIntelCache(
   await writeMetaRaw(INTEL_META_KEY, INTEL_WEB_KEY, JSON.stringify(merged));
   return merged;
 }
+
+export async function clearMarketCache(): Promise<void> {
+  try {
+    if (isWebFallback()) {
+      if (typeof globalThis.localStorage !== 'undefined') {
+        globalThis.localStorage.removeItem(QUOTES_WEB_KEY);
+        globalThis.localStorage.removeItem(INTEL_WEB_KEY);
+      }
+      return;
+    }
+    const db = await getDb();
+    await db.runAsync('DELETE FROM app_meta WHERE key IN (?, ?)', [
+      QUOTES_META_KEY,
+      INTEL_META_KEY,
+    ]);
+  } catch {
+    // non-fatal
+  }
+}

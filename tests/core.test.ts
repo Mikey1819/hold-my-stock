@@ -33,6 +33,7 @@ import {
   computeChartGeometry,
   computeHoldProgress,
 } from '../src/utils/chartSeries.ts';
+import { formatTradeReceipt } from '../src/utils/format.ts';
 import {
   buildCachedRadarSnapshot,
   emptyMarketIntelCache,
@@ -1055,4 +1056,64 @@ test('portfolio allocation aggregates multi-lot weights, supports equal-weight f
   // Settings toggle round-trip
   const s = normalizeUserSettings({ showPortfolioAllocation: false });
   assert.equal(s.showPortfolioAllocation, false);
+});
+
+test('formatTradeReceipt respects Privacy Mode and formats Open, Watchlist, and Closed trades cleanly', () => {
+  const now = Date.UTC(2026, 11, 16, 12, 0, 0);
+  const openTrade: Trade = {
+    id: 'trd_rcpt_1',
+    symbol: 'AAPL',
+    companyName: 'Apple Inc.',
+    buyAt: now - 20 * DAY_MS,
+    buyPrice: 300,
+    marketPriceAtBuy: 300,
+    priceSource: 'auto_daily',
+    shares: 10,
+    buyReason: 'Services margin compounding.',
+    thesisTags: ['Long-Term Compounder'],
+    estimatedSellAt: now + 90 * DAY_MS,
+    estimatedSellLabel: '3 months',
+    targetSellPrice: 360,
+    exitCondition: null,
+    reminderEnabled: true,
+    reminderId: null,
+    status: 'open',
+    sellAt: null,
+    sellPrice: null,
+    sellReflection: null,
+    createdAt: now - 20 * DAY_MS,
+    updatedAt: now - 20 * DAY_MS,
+  };
+
+  const publicReceipt = formatTradeReceipt(openTrade, { hideAmounts: false });
+  assert.match(publicReceipt, /\(10 shares\)/);
+  assert.match(publicReceipt, /Bought: \$300\.00/);
+
+  const privateReceipt = formatTradeReceipt(openTrade, { hideAmounts: true });
+  assert.ok(!privateReceipt.includes('10 shares'), 'Privacy receipt must omit share count');
+  assert.match(privateReceipt, /Bought: \$300\.00/);
+  assert.match(privateReceipt, /Services margin compounding/);
+
+  const watchReceipt = formatTradeReceipt(
+    { ...openTrade, status: 'watching', shares: null },
+    { currentPrice: 315 }
+  );
+  assert.match(watchReceipt, /Watchlist Idea — AAPL/);
+  assert.match(watchReceipt, /Target Entry: \$300\.00/);
+  assert.match(watchReceipt, /Current Price: \$315\.00/);
+  assert.ok(!watchReceipt.includes('Bought:'));
+
+  const closedPrivate = formatTradeReceipt(
+    {
+      ...openTrade,
+      status: 'closed',
+      sellAt: now - 2 * DAY_MS,
+      sellPrice: 345,
+      sellReflection: 'Hit target cleanly.',
+    },
+    { hideAmounts: true }
+  );
+  assert.match(closedPrivate, /Return \+15\.00%/);
+  assert.ok(!closedPrivate.includes('+$450.00'), 'Privacy closed receipt must hide dollar P/L');
+  assert.match(closedPrivate, /Reflection: Hit target cleanly\./);
 });

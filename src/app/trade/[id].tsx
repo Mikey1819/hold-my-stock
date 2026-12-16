@@ -56,6 +56,7 @@ import {
   formatDateTime,
   formatPercent,
   formatRelativeTime,
+  formatTradeReceipt,
 } from '@/utils/format';
 import { formatFreshnessBadge } from '@/utils/marketCache';
 import {
@@ -535,25 +536,17 @@ export default function TradeDetailScreen() {
   };
 
   const handleCopyReceipt = async () => {
-    const lines = [
-      `HoldMyStock Receipt — ${trade.symbol} (${trade.companyName})`,
-      `Bought: ${formatCurrency(trade.buyPrice)} on ${formatDateTime(trade.buyAt)}${
-        trade.shares ? ` (${trade.shares} shares)` : ''
-      }`,
-      `Why I bought: ${trade.buyReason}`,
-      `Planned Sell Date: ${formatDateShort(trade.estimatedSellAt)}${
-        trade.estimatedSellLabel ? ` (${trade.estimatedSellLabel})` : ''
-      }`,
-      trade.targetSellPrice !== null
-        ? `Target Price: ${formatCurrency(trade.targetSellPrice)}`
-        : null,
-    ].filter(Boolean);
-    await Clipboard.setStringAsync(lines.join('\n'));
-    if (Platform.OS === 'web' && typeof window !== 'undefined' && window.alert) {
-      window.alert('Thesis receipt copied to clipboard.');
-    } else {
-      Alert.alert('Copied', 'Thesis receipt copied to clipboard.');
-    }
+    const text = formatTradeReceipt(trade, {
+      hideAmounts: settings.hideAmounts,
+      currentPrice: activeQuote?.price ?? null,
+    });
+    await Clipboard.setStringAsync(text);
+    notify(
+      'Copied',
+      settings.hideAmounts
+        ? 'Thesis receipt copied (Privacy Mode: share count & dollar P/L hidden).'
+        : 'Thesis receipt copied to clipboard.'
+    );
   };
 
   const handleDeleteTrade = () => {

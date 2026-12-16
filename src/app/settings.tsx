@@ -20,6 +20,7 @@ import { AppSwitch } from '@/components/AppSwitch';
 import { ACCENT_SWATCHES } from '@/constants/theme';
 import { DB_NAME, getSchemaVersion } from '@/db/client';
 import { loadEventAlerts } from '@/db/eventAlertsRepo';
+import { clearMarketCache } from '@/db/marketCacheRepo';
 import { listAllNotes } from '@/db/tradesRepo';
 import { usePalette } from '@/hooks/use-palette';
 import { useSettings } from '@/hooks/use-settings';
@@ -67,7 +68,7 @@ export default function SettingsScreen() {
     resetQuickTickers,
     resetAllSettings,
   } = useSettings();
-  const { trades, importBackup, resyncAllReminders } = useTrades();
+  const { trades, importBackup, resyncAllReminders, refreshAll } = useTrades();
   const versionInfo = getAppVersionInfo();
 
   const [schemaVersion, setSchemaVersion] = useState<number>(versionInfo.schemaVersion);
@@ -1082,7 +1083,8 @@ export default function SettingsScreen() {
         </View>
         <Text style={[styles.desc, { color: c.textSecondary }]}>
           HoldMyStock keeps two local copies (SQLite + private safe copy). JSON
-          backups include your trades, notes, and personalization settings.
+          backups include your trades, notes, event alerts, and personalization
+          settings.
         </Text>
 
         <View style={styles.actionList}>
@@ -1164,6 +1166,31 @@ export default function SettingsScreen() {
               </Text>
             </Pressable>
           </View>
+
+          <Pressable
+            onPress={async () => {
+              setBusyAction('clear_cache');
+              try {
+                await clearMarketCache();
+                await refreshAll(true);
+                notify(
+                  'Market Cache Cleared',
+                  'Cleared cached quotes, events & news and refreshed live US market data. Your trades and notes were untouched.'
+                );
+              } finally {
+                setBusyAction(null);
+              }
+            }}
+            disabled={busyAction !== null}
+            style={[
+              styles.secondaryBtn,
+              { backgroundColor: c.surfaceAlt, borderColor: c.border },
+            ]}>
+            <Ionicons name="refresh-circle-outline" size={16} color={c.accent} />
+            <Text style={[styles.secondaryBtnText, { color: c.text }]}>
+              Clear Offline Market Cache
+            </Text>
+          </Pressable>
         </View>
       </View>
 
