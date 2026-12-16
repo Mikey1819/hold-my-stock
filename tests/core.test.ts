@@ -51,6 +51,15 @@ import {
   normalizeQuotesCache,
 } from '../src/utils/marketCache.ts';
 import {
+  buildMoomooSyncPlan,
+  formatMoomooAccountLabel,
+  groupMoomooFillsByOrder,
+  isMoomooPlaceholderReason,
+  parseMoomooTimestampMs,
+  parseMoomooUsSymbol,
+  parseOAuthCallbackInput,
+} from '../src/utils/moomoo.ts';
+import {
   describePriceAlertCondition,
   evaluateWatchlistPriceAlerts,
   formatPriceAlertNotification,
@@ -1514,4 +1523,194 @@ test('watchlist price alerts infer dip/breakout direction, respect cooldown, re-
   assert.equal(eval4.triggered.length, 1);
   assert.equal(eval4.triggered[0].targetPrice, 205);
   assert.equal(eval4.nextStates.w_nvda, undefined); // Pruned cleanly when removed
+});
+
+test('moomoo parser, multi-fill grouping, fee attachment, reconciliation & OAuth callback parsing stay exact', () => {
+  // Symbol filtering: US stocks/ETFs/class shares only (skips MY/HK/SG & options)
+  assert.equal(parseMoomooUsSymbol('US.AAPL'), 'AAPL');
+  assert.equal(parseMoomooUsSymbol('US.BRK.B'), 'BRK-B');
+  assert.equal(parseMoomooUsSymbol('MY.1155'), null);
+  assert.equal(parseMoomooUsSymbol('HK.00700'), null);
+  assert.equal(parseMoomooUsSymbol('US.AAPL261218C00250000'), null);
+
+  // Microseconds -> ms timestamp conversion
+  const sampleMs = Date.UTC(2026, 11, 15, 15, 30, 0);
+  assert.equal(parseMoomooTimestampMs(sampleMs * 1000), sampleMs);
+  assert.equal(parseMoomooTimestampMs(String(sampleMs * 1000)), sampleMs);
+  assert.equal(parseMoomooTimestampMs(Math.floor(sampleMs / 1000)), sampleMs);
+
+  // Account label formatting for Moomoo MY
+  assert.equal(
+    formatMoomooAccountLabel({
+      accountId: '7583920193847562',
+      securityFirm: 7,
+      accountType: 2,
+      simAccType: 0,
+    }),
+    'Moomoo MY Margin (••7562)'
+  );
+
+  // Multi-fill grouping computes weighted avg price & attaches exact USD fee
+  const grouped = groupMoomooFillsByOrder(
+    [
+      {
+        trd_side: 'BUY',
+        deal_id: 'd1',
+        order_id: 'ord_nvda',
+        code: 'US.NVDA',
+        stock_name: 'NVIDIA Corp',
+        qty: '4',
+        price: '140.00',
+        create_time: sampleMs * 1000,
+        status: 'OK',
+      },
+      {
+        trd_side: 'BUY',
+        deal_id: 'd2',
+        order_id: 'ord_nvda',
+        code: 'US.NVDA',
+        stock_name: 'NVIDIA Corp',
+        qty: '6',
+        price: '145.00',
+        create_time: (sampleMs + 5000) * 1000,
+        status: 'OK',
+      },
+      {
+        trd_side: 'BUY',
+        deal_id: 'd3',
+        order_id: 'ord_my',
+        code: 'MY.1155', // non-US -> skipped
+        qty: '100',
+        price: '10.50',
+        create_time: sampleMs * 1000,
+        status: 'OK',
+      },
+      {
+        trd_side: 'SELL',
+        deal_id: 'd4',
+        order_id: 'ord_aapl_part',
+        code: 'US.AAPL',
+        stock_name: 'Apple Inc.',
+        qty: '2',
+        price: '330.00',
+        create_time: (sampleMs + 60_000) * 1000,
+        status: 'OK',
+      },
+      {
+        trd_side: 'BUY',
+        deal_id: 'd5',
+        order_id: 'ord_msft_watch',
+        code: 'US.MSFT',
+        stock_name: 'Microsoft',
+        qty: '3',
+        price: '395.00',
+        create_time: (sampleMs + 120_000) * 1000,
+        status: 'OK',
+      },
+    ],
+    {
+      ord_nvda: 3.88,
+      ord_aapl_part: 2.15,
+      ord_msft_watch: 1.99,
+    }
+  );
+  assert.equal(grouped.length, 3);
+  assert.equal(grouped[0].orderId, 'ord_nvda');
+  assert.equal(grouped[0].qty, 10);
+  assert.equal(grouped[0].avgPrice, 143); // (4*140 + 6*145) / 10 = 143
+  assert.equal(grouped[0].feeUsd, 3.88);
+
+  // Reconciliation: converts MSFT watchlist, creates NVDA buy, partial-sells AAPL with pro-rata buy fees, imports older SPY position
+  const existingOpenAapl: Trade = {
+    id: 'trd_open_aapl',
+    symbol: 'AAPL',
+    companyName: 'Apple Inc.',
+    buyAt: sampleMs - 10 * DAY_MS,
+    buyPrice: 300,
+    marketPriceAtBuy: 300,
+    priceSource: 'manual',
+    shares: 5,
+    buyFees: 10,
+    sellFees: null,
+    buyReason: 'Core compounder',
+    thesisTags: ['Long-Term Compounder'],
+    estimatedSellAt: sampleMs + 90 * DAY_MS,
+    estimatedSellLabel: '3 months',
+    targetSellPrice: 360,
+    exitCondition: null,
+    reminderEnabled: true,
+    reminderId: null,
+    status: 'open',
+    sellAt: null,
+    sellPrice: null,
+    sellReflection: null,
+    createdAt: sampleMs - 10 * DAY_MS,
+    updatedAt: sampleMs - 10 * DAY_MS,
+  };
+  const existingWatchMsft: Trade = {
+    ...existingOpenAapl,
+    id: 'trd_watch_msft',
+    symbol: 'MSFT',
+    companyName: 'Microsoft',
+    buyPrice: 395,
+    shares: null,
+    buyFees: null,
+    buyReason: 'Cloud dip buy thesis',
+    status: 'watching',
+  };
+
+  const plan = buildMoomooSyncPlan({
+    existingTrades: [existingOpenAapl, existingWatchMsft],
+    syncedOrderIds: [],
+    groupedOrders: grouped,
+    positions: [
+      { code: 'US.AAPL', stock_name: 'Apple Inc.', qty: '3', cost_price: '300.00' }, // already open -> skipped
+      { code: 'US.SPY', stock_name: 'SPDR S&P 500', qty: '4', cost_price: '580.25' }, // older >90d -> imported
+    ],
+    includePositions: true,
+    nowMs: sampleMs,
+  });
+
+  assert.equal(plan.newBuys.length, 1);
+  assert.equal(plan.newBuys[0].symbol, 'NVDA');
+  assert.equal(plan.newBuys[0].buyFees, 3.88);
+  assert.equal(isMoomooPlaceholderReason(plan.newBuys[0].buyReason), true);
+
+  assert.equal(plan.watchlistConversions.length, 1);
+  assert.equal(plan.watchlistConversions[0].tradeId, 'trd_watch_msft');
+  assert.equal(plan.watchlistConversions[0].buyFees, 1.99);
+
+  assert.equal(plan.partialSells.length, 1);
+  assert.equal(plan.partialSells[0].remainingShares, 3); // 5 - 2
+  assert.equal(plan.partialSells[0].remainingBuyFees, 6); // $10 * (3/5) = $6
+  assert.equal(plan.partialSells[0].sellFees, 2.15);
+
+  assert.equal(plan.importedPositions.length, 1);
+  assert.equal(plan.importedPositions[0].symbol, 'SPY');
+
+  // Re-running with newlySyncedOrderIds skips all 3 orders idempotently
+  const repeat = buildMoomooSyncPlan({
+    existingTrades: [existingOpenAapl],
+    syncedOrderIds: plan.newlySyncedOrderIds,
+    groupedOrders: grouped,
+    nowMs: sampleMs,
+  });
+  assert.equal(repeat.newBuys.length, 0);
+  assert.equal(repeat.skippedOrderIds.length, 3);
+
+  // Callback URL & raw code parsing
+  const fromUrl = parseOAuthCallbackInput(
+    'https://mikey1819.github.io/hold-my-stock/moomoo-callback.html?code=abc123&state=xyz789'
+  );
+  assert.equal(fromUrl.code, 'abc123');
+  assert.equal(fromUrl.state, 'xyz789');
+  assert.equal(fromUrl.error, null);
+
+  const fromRaw = parseOAuthCallbackInput('raw_code_999');
+  assert.equal(fromRaw.code, 'raw_code_999');
+  assert.equal(fromRaw.state, null);
+
+  const fromErr = parseOAuthCallbackInput('?error=access_denied&error_description=User+cancelled');
+  assert.equal(fromErr.error, 'access_denied');
+  assert.equal(fromErr.errorDescription, 'User cancelled');
 });

@@ -25,4 +25,5 @@ Future updates install directly over your current app — all your trades, notes
 - **Watchlist & Target Price Alerts** — Save stocks you are thinking about buying, get a phone notification when a watched stock hits your labeled target entry price, follow its upcoming events and news, and move it to Holdings in one tap once you buy.
 - **News & Events Radar** — See upcoming earnings dates, dividends, your planned sell dates, and stock headlines in one feed, with alerts for events happening before your sell date.
 - **History & Insights** — Record your exit price and sell fees when closing a position to see your win rate, clean returns, and which buy reasons work best for you.
+- **Moomoo Auto-Sync (US Stocks)** — Connect your Moomoo account via read-only OAuth (`Settings → Moomoo Auto-Sync`) to automatically pull US stock buys, sells, timestamps, and exact broker fees & tax.
 - **Personalize & Privacy Mode** — Switch between Light, Dark, or OLED black themes, pick an accent color, adjust text size, toggle **Privacy Mode** to hide dollar amounts, and export or restore backups anytime.

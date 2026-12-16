@@ -82,6 +82,13 @@ function AppShell() {
               headerBackTitle: 'Back',
             }}
           />
+          <Stack.Screen
+            name="moomoo-callback"
+            options={{
+              title: 'Moomoo Sign-In',
+              headerBackTitle: 'Settings',
+            }}
+          />
         </Stack>
       </TradesProvider>
     </ThemeProvider>

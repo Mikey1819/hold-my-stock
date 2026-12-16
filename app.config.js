@@ -51,6 +51,7 @@ module.exports = {
       '@react-native-community/datetimepicker',
       'expo-notifications',
       'expo-background-task',
+      'expo-secure-store',
       'expo-sharing',
       './plugins/withConsistentSigning',
     ],

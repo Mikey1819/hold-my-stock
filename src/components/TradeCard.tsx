@@ -12,6 +12,7 @@ import {
   formatDateTime,
   formatPercent,
 } from '@/utils/format';
+import { isMoomooPlaceholderReason } from '@/utils/moomoo';
 import {
   describePriceAlertCondition,
   inferWatchlistAlertDirection,
@@ -289,8 +290,21 @@ export function TradeCard({ trade, quote, alertState, onPress }: TradeCardProps)
 
       {/* Why I Bought Box */}
       <View style={[styles.reasonBox, { backgroundColor: c.surfaceAlt }]}>
-        <Text style={[styles.reasonLabel, { color: c.accent }]}>
-          {isWatching ? "WHY I'M WATCHING" : 'WHY I BOUGHT'}
+        <Text
+          style={[
+            styles.reasonLabel,
+            {
+              color:
+                !isWatching && isMoomooPlaceholderReason(trade.buyReason)
+                  ? c.warning
+                  : c.accent,
+            },
+          ]}>
+          {isWatching
+            ? "WHY I'M WATCHING"
+            : isMoomooPlaceholderReason(trade.buyReason)
+              ? 'MOOMOO SYNC · TAP TO ADD BUY REASON'
+              : 'WHY I BOUGHT'}
         </Text>
         <Text
           numberOfLines={2}

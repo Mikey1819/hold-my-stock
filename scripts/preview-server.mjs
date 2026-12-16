@@ -12,6 +12,7 @@ const ALLOWED_PROXY_HOSTS = new Set([
   'query2.finance.yahoo.com',
   'feeds.finance.yahoo.com',
   'api.nasdaq.com',
+  'webapi.moomoo.com',
 ]);
 
 const MIME_TYPES = {
@@ -77,8 +78,12 @@ const server = http.createServer(async (req, res) => {
         return;
       }
 
+      const method = (req.method || 'GET').toUpperCase();
+      const isMoomoo = targetUrl.hostname === 'webapi.moomoo.com';
+      const canCache = method === 'GET' && !isMoomoo;
+
       const cacheKey = targetUrl.toString();
-      const cached = proxyCache.get(cacheKey);
+      const cached = canCache ? proxyCache.get(cacheKey) : null;
       if (cached && Date.now() - cached.fetchedAt < PROXY_CACHE_TTL_MS) {
         res.writeHead(cached.status, {
           'Content-Type': cached.contentType,
@@ -86,6 +91,16 @@ const server = http.createServer(async (req, res) => {
         });
         res.end(cached.body);
         return;
+      }
+
+      // Read optional request body for POST/PUT OAuth or API calls
+      let reqBodyBuf = null;
+      if (method !== 'GET' && method !== 'HEAD') {
+        const chunks = [];
+        for await (const chunk of req) {
+          chunks.push(chunk);
+        }
+        reqBodyBuf = Buffer.concat(chunks);
       }
 
       try {
@@ -96,6 +111,12 @@ const server = http.createServer(async (req, res) => {
               'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
             Accept: 'application/json, application/xml, text/xml, */*',
             'Accept-Language': 'en-US,en;q=0.9',
+            ...(req.headers['content-type']
+              ? { 'Content-Type': String(req.headers['content-type']) }
+              : {}),
+            ...(req.headers.authorization
+              ? { Authorization: String(req.headers.authorization) }
+              : {}),
             ...(isNasdaq
               ? {
                   Origin: 'https://www.nasdaq.com',
@@ -108,8 +129,10 @@ const server = http.createServer(async (req, res) => {
           for (let attempt = 0; attempt <= (isNasdaq ? 1 : 0); attempt++) {
             try {
               const upstream = await fetch(cacheKey, {
+                method,
                 headers: upstreamHeaders,
-                signal: AbortSignal.timeout(7000),
+                body: reqBodyBuf && reqBodyBuf.length > 0 ? reqBodyBuf : undefined,
+                signal: AbortSignal.timeout(isMoomoo ? 12000 : 7000),
               });
               const body = Buffer.from(await upstream.arrayBuffer());
               const contentType =
@@ -125,13 +148,13 @@ const server = http.createServer(async (req, res) => {
           throw lastErr;
         });
 
-        if (result.status >= 200 && result.status < 300) {
+        if (canCache && result.status >= 200 && result.status < 300) {
           proxyCache.set(cacheKey, { ...result, fetchedAt: Date.now() });
         }
 
         res.writeHead(result.status, {
           'Content-Type': result.contentType,
-          'Cache-Control': 'public, max-age=30',
+          'Cache-Control': canCache ? 'public, max-age=30' : 'no-store',
         });
         res.end(result.body);
       } catch (err) {

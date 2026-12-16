@@ -14,6 +14,7 @@ import {
 } from 'react-native';
 import * as Clipboard from 'expo-clipboard';
 import { Stack, useRouter } from 'expo-router';
+import * as WebBrowser from 'expo-web-browser';
 import { Ionicons } from '@expo/vector-icons';
 
 import { AppSwitch } from '@/components/AppSwitch';
@@ -35,6 +36,19 @@ import {
   pickBackupJsonFile,
   readSafeCopy,
 } from '@/services/backupStorage';
+import {
+  completeMoomooOAuthCallback,
+  MOOMOO_APP_RETURN_URL,
+  prepareMoomooOAuthLogin,
+} from '@/services/moomooApi';
+import {
+  clearMoomooSession,
+  loadMoomooSession,
+  loadSyncedMoomooOrderIds,
+  type MoomooAuthSession,
+  saveMoomooSession,
+} from '@/services/moomooStorage';
+import { type MoomooSyncSummary, runMoomooUsSync } from '@/services/moomooSync';
 import { sendTestNotification } from '@/services/notifications';
 import { getWatchlistBackgroundStatus } from '@/services/watchlistMonitor';
 import {
@@ -90,6 +104,16 @@ export default function SettingsScreen() {
     'active' | 'idle' | 'restricted' | 'web'
   >(Platform.OS === 'web' ? 'web' : 'idle');
   const [checkingPrices, setCheckingPrices] = useState(false);
+
+  // Moomoo OAuth Sync state
+  const [moomooSession, setMoomooSession] = useState<MoomooAuthSession | null>(null);
+  const [moomooSyncedCount, setMoomooSyncedCount] = useState(0);
+  const [moomooBusy, setMoomooBusy] = useState<'connect' | 'sync' | 'code' | null>(null);
+  const [moomooError, setMoomooError] = useState<string | null>(null);
+  const [moomooSummary, setMoomooSummary] = useState<MoomooSyncSummary | null>(null);
+  const [moomooIncludePositions, setMoomooIncludePositions] = useState(true);
+  const [showManualCodeBox, setShowManualCodeBox] = useState(false);
+  const [manualCallbackText, setManualCallbackText] = useState('');
   const [checkingUpdate, setCheckingUpdate] = useState(false);
   const [latestRelease, setLatestRelease] = useState<LatestReleaseInfo | null>(null);
   const [updateError, setUpdateError] = useState<string | null>(null);
@@ -109,6 +133,10 @@ export default function SettingsScreen() {
   useEffect(() => {
     void getSchemaVersion().then(setSchemaVersion).catch(() => {});
     void getWatchlistBackgroundStatus().then(setBgMonitorStatus).catch(() => {});
+    void loadMoomooSession().then(setMoomooSession).catch(() => {});
+    void loadSyncedMoomooOrderIds()
+      .then((ids) => setMoomooSyncedCount(ids.length))
+      .catch(() => {});
     void readSafeCopy()
       .then((copy) => {
         if (copy?.exportedAt) setSafeCopyTime(copy.exportedAt);
@@ -135,6 +163,109 @@ export default function SettingsScreen() {
     } else if (newTagText.trim()) {
       notify('Tag Already Exists', 'That tag is already in your list (or exceeds 32 chars).');
     }
+  };
+
+  const handleConnectMoomoo = async () => {
+    setMoomooBusy('connect');
+    setMoomooError(null);
+    setMoomooSummary(null);
+    try {
+      const { authUrl } = await prepareMoomooOAuthLogin();
+      if (Platform.OS === 'web' && typeof window !== 'undefined') {
+        window.location.assign(authUrl);
+        return;
+      }
+
+      const result = await WebBrowser.openAuthSessionAsync(
+        authUrl,
+        MOOMOO_APP_RETURN_URL
+      );
+
+      if (result.type === 'success' && result.url) {
+        const session = await completeMoomooOAuthCallback(result.url);
+        setMoomooSession(session);
+        setShowManualCodeBox(false);
+        notify(
+          'Moomoo Connected',
+          session.accounts.length > 0
+            ? `Linked ${session.accounts[0].label}. Tap "Sync US Trades Now" to pull your US buys, sells & exact fees.`
+            : 'Moomoo OAuth connected! Tap "Sync US Trades Now" to pull your US trades.'
+        );
+      } else if (result.type === 'dismiss' || result.type === 'cancel') {
+        setShowManualCodeBox(true);
+      }
+    } catch (err) {
+      setMoomooError(
+        err instanceof Error ? err.message : 'Could not start Moomoo login.'
+      );
+    } finally {
+      setMoomooBusy(null);
+    }
+  };
+
+  const handleCompleteManualMoomoo = async () => {
+    if (!manualCallbackText.trim()) return;
+    setMoomooBusy('code');
+    setMoomooError(null);
+    try {
+      const session = await completeMoomooOAuthCallback(manualCallbackText);
+      setMoomooSession(session);
+      setManualCallbackText('');
+      setShowManualCodeBox(false);
+      notify(
+        'Moomoo Connected',
+        'OAuth connection complete! Tap "Sync US Trades Now" to import your US trades & broker fees.'
+      );
+    } catch (err) {
+      setMoomooError(
+        err instanceof Error ? err.message : 'Could not complete Moomoo sign-in.'
+      );
+    } finally {
+      setMoomooBusy(null);
+    }
+  };
+
+  const handleSelectMoomooAccount = async (accountId: string) => {
+    if (!moomooSession) return;
+    const updated: MoomooAuthSession = { ...moomooSession, accountId };
+    await saveMoomooSession(updated);
+    setMoomooSession(updated);
+  };
+
+  const handleSyncMoomooNow = async () => {
+    setMoomooBusy('sync');
+    setMoomooError(null);
+    try {
+      const summary = await runMoomooUsSync({
+        includePositions: moomooIncludePositions,
+        defaultSellHorizonMonths: settings.defaultSellHorizonMonths,
+        defaultReminderEnabled: settings.defaultReminderEnabled,
+        reminderHour: settings.reminderHour,
+        reminderLeadDays: settings.reminderLeadDays,
+      });
+      setMoomooSummary(summary);
+      const [latestSession, ids] = await Promise.all([
+        loadMoomooSession(),
+        loadSyncedMoomooOrderIds(),
+      ]);
+      setMoomooSession(latestSession);
+      setMoomooSyncedCount(ids.length);
+      await refreshAll(true);
+    } catch (err) {
+      setMoomooError(
+        err instanceof Error ? err.message : 'Moomoo sync failed.'
+      );
+    } finally {
+      setMoomooBusy(null);
+    }
+  };
+
+  const handleDisconnectMoomoo = async () => {
+    await clearMoomooSession();
+    setMoomooSession(null);
+    setMoomooSummary(null);
+    setMoomooError(null);
+    setShowManualCodeBox(false);
   };
 
   const handleAddQuickTicker = async () => {
@@ -918,6 +1049,240 @@ export default function SettingsScreen() {
         </View>
       </View>
 
+      {/* 2B. Moomoo Broker Auto-Sync (US Stocks · OAuth 2.1) */}
+      <View
+        style={[
+          styles.card,
+          { backgroundColor: c.surface, borderColor: c.border },
+        ]}>
+        <View style={styles.rowHeaderSpace}>
+          <View style={styles.rowHeader}>
+            <Ionicons name="sync-circle-outline" size={19} color={c.accent} />
+            <Text style={[styles.sectionTitle, { color: c.text }]}>
+              Moomoo Auto-Sync (US Stocks)
+            </Text>
+          </View>
+          {moomooSession && (
+            <View style={[styles.tinyBtn, { backgroundColor: c.profitBg }]}>
+              <Text style={[styles.tinyBtnText, { color: c.profit }]}>
+                Connected
+              </Text>
+            </View>
+          )}
+        </View>
+
+        <Text style={[styles.desc, { color: c.textSecondary }]}>
+          Connect your Moomoo MY account via read-only OAuth (
+          <Text style={{ fontWeight: '700', color: c.text }}>trade:read</Text>) to
+          auto-record US stock buys, sells, timestamps, and exact broker fees & tax.
+          HoldMyStock can never place or cancel orders.
+        </Text>
+
+        {moomooSession ? (
+          <>
+            {moomooSession.accounts.length > 0 && (
+              <View style={{ gap: 6 }}>
+                <Text style={[styles.fieldLabel, { color: c.textSecondary }]}>
+                  Trading Account
+                </Text>
+                <View style={styles.chipsWrap}>
+                  {moomooSession.accounts.map((acc) => {
+                    const active = moomooSession.accountId === acc.accountId;
+                    return (
+                      <Pressable
+                        key={acc.accountId}
+                        onPress={() => void handleSelectMoomooAccount(acc.accountId)}
+                        style={[
+                          styles.choiceChip,
+                          {
+                            backgroundColor: active ? c.accent : c.surfaceAlt,
+                            borderColor: active ? c.accent : c.border,
+                          },
+                        ]}>
+                        <Text
+                          style={[
+                            styles.choiceChipText,
+                            { color: active ? c.accentText : c.text },
+                          ]}>
+                          {acc.label}
+                        </Text>
+                      </Pressable>
+                    );
+                  })}
+                </View>
+              </View>
+            )}
+
+            <View style={[styles.switchRow, { borderTopColor: c.border }]}>
+              <View style={{ flex: 1 }}>
+                <Text style={[styles.switchTitle, { color: c.text }]}>
+                  Also import older US positions (&gt;90d)
+                </Text>
+                <Text style={[styles.switchSub, { color: c.textSecondary }]}>
+                  Imports open US stocks bought before Moomoo’s 90-day fill history
+                </Text>
+              </View>
+              <AppSwitch
+                value={moomooIncludePositions}
+                onValueChange={setMoomooIncludePositions}
+                accessibilityLabel="Also import older US positions"
+              />
+            </View>
+
+            <View
+              style={[
+                styles.infoBox,
+                { backgroundColor: c.surfaceAlt, borderColor: c.border },
+              ]}>
+              <Text style={[styles.switchSub, { color: c.textSecondary }]}>
+                Synced orders tracked: {moomooSyncedCount}
+                {moomooSession.lastSyncAt
+                  ? ` · Last sync: ${formatDateTime(moomooSession.lastSyncAt)}`
+                  : ' · Not synced yet'}
+              </Text>
+            </View>
+
+            {moomooSummary && (
+              <View
+                style={[
+                  styles.releaseBanner,
+                  { backgroundColor: c.profitBg, borderColor: c.profit },
+                ]}>
+                <Text style={[styles.releaseTitle, { color: c.profit }]}>
+                  Synced {moomooSummary.accountLabel}
+                </Text>
+                <Text style={[styles.switchSub, { color: c.profit }]}>
+                  {moomooSummary.newBuys +
+                    moomooSummary.watchlistConversions +
+                    moomooSummary.closedSells +
+                    moomooSummary.partialSells +
+                    moomooSummary.importedPositions ===
+                  0
+                    ? `Everything is up to date (${moomooSummary.skippedOrders} order(s) already recorded).`
+                    : `+${moomooSummary.newBuys} new buy(s), ${moomooSummary.watchlistConversions} watchlist buy(s), ${moomooSummary.closedSells} closed sell(s), ${moomooSummary.partialSells} partial sell(s)${
+                        moomooSummary.importedPositions > 0
+                          ? `, ${moomooSummary.importedPositions} older position(s)`
+                          : ''
+                      }${
+                        moomooSummary.totalFeesSyncedUsd > 0
+                          ? ` · $${moomooSummary.totalFeesSyncedUsd.toFixed(2)} fees/tax captured`
+                          : ''
+                      }`}
+                </Text>
+              </View>
+            )}
+
+            <View style={styles.btnRow}>
+              <Pressable
+                onPress={() => void handleSyncMoomooNow()}
+                disabled={moomooBusy !== null}
+                style={[styles.primaryBtn, { backgroundColor: c.accent, flex: 1 }]}>
+                {moomooBusy === 'sync' ? (
+                  <ActivityIndicator size="small" color={c.accentText} />
+                ) : (
+                  <>
+                    <Ionicons name="sync" size={16} color={c.accentText} />
+                    <Text style={[styles.primaryBtnText, { color: c.accentText }]}>
+                      Sync US Trades Now
+                    </Text>
+                  </>
+                )}
+              </Pressable>
+
+              <Pressable
+                onPress={() => void handleDisconnectMoomoo()}
+                disabled={moomooBusy !== null}
+                style={[
+                  styles.secondaryBtn,
+                  { backgroundColor: c.surfaceAlt, borderColor: c.border },
+                ]}>
+                <Ionicons name="log-out-outline" size={15} color={c.loss} />
+                <Text style={[styles.secondaryBtnText, { color: c.loss }]}>
+                  Disconnect
+                </Text>
+              </Pressable>
+            </View>
+          </>
+        ) : (
+          <>
+            <Pressable
+              onPress={() => void handleConnectMoomoo()}
+              disabled={moomooBusy !== null}
+              style={[styles.primaryBtn, { backgroundColor: c.accent }]}>
+              {moomooBusy === 'connect' ? (
+                <ActivityIndicator size="small" color={c.accentText} />
+              ) : (
+                <>
+                  <Ionicons name="link-outline" size={17} color={c.accentText} />
+                  <Text style={[styles.primaryBtnText, { color: c.accentText }]}>
+                    Connect Moomoo (OAuth)
+                  </Text>
+                </>
+              )}
+            </Pressable>
+
+            <Pressable
+              onPress={() => setShowManualCodeBox((prev) => !prev)}
+              hitSlop={6}>
+              <Text style={[styles.resetLink, { color: c.accent }]}>
+                {showManualCodeBox
+                  ? 'Hide manual callback paste'
+                  : 'Browser did not redirect back? Paste callback URL / code'}
+              </Text>
+            </Pressable>
+
+            {showManualCodeBox && (
+              <View style={{ gap: 8 }}>
+                <TextInput
+                  value={manualCallbackText}
+                  onChangeText={setManualCallbackText}
+                  placeholder="Paste redirected URL or authorization code here..."
+                  placeholderTextColor={c.textMuted}
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                  style={[
+                    styles.textInput,
+                    {
+                      backgroundColor: c.surfaceAlt,
+                      borderColor: c.border,
+                      color: c.text,
+                    },
+                  ]}
+                />
+                <Pressable
+                  onPress={() => void handleCompleteManualMoomoo()}
+                  disabled={moomooBusy !== null || !manualCallbackText.trim()}
+                  style={[
+                    styles.secondaryBtn,
+                    {
+                      backgroundColor: c.accentSoft,
+                      borderColor: c.accent,
+                      opacity:
+                        moomooBusy !== null || !manualCallbackText.trim()
+                          ? 0.5
+                          : 1,
+                    },
+                  ]}>
+                  {moomooBusy === 'code' ? (
+                    <ActivityIndicator size="small" color={c.accent} />
+                  ) : (
+                    <Text style={[styles.secondaryBtnText, { color: c.accent }]}>
+                      Complete Moomoo Sign-In
+                    </Text>
+                  )}
+                </Pressable>
+              </View>
+            )}
+          </>
+        )}
+
+        {moomooError && (
+          <Text style={[styles.errorText, { color: c.warning }]}>
+            {moomooError}
+          </Text>
+        )}
+      </View>
+
       {/* 3. Custom Thesis Tags */}
       <View
         style={[
@@ -1553,6 +1918,11 @@ const styles = StyleSheet.create({
   tinyBtnText: {
     fontSize: 11,
     fontWeight: '800',
+  },
+  resetLink: {
+    fontSize: 12,
+    fontWeight: '700',
+    textAlign: 'center',
   },
   metaGrid: {
     flexDirection: 'row',
