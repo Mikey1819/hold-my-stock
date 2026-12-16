@@ -48,6 +48,13 @@ export interface ChartPin {
   tsMs: number;
 }
 
+export interface PlottedPoint {
+  x: number;
+  y: number;
+  tsMs: number;
+  price: number;
+}
+
 export interface ChartGeometry {
   minPrice: number;
   maxPrice: number;
@@ -56,6 +63,7 @@ export interface ChartGeometry {
   periodChangePct: number;
   linePath: string;
   areaPath: string;
+  plottedPoints: PlottedPoint[];
   lastPoint: { x: number; y: number };
   buyLineY: number;
   buyPin: ChartPin;
@@ -118,9 +126,11 @@ export function computeChartGeometry(input: ChartGeometryInput): ChartGeometry |
   const toY = (price: number) =>
     padTop + (1 - Math.max(0, Math.min(1, (price - minPrice) / priceSpan))) * innerH;
 
-  const coords = valid.map((p) => ({
+  const coords: PlottedPoint[] = valid.map((p) => ({
     x: round1(toX(p.tsMs)),
     y: round1(toY(p.price)),
+    tsMs: p.tsMs,
+    price: p.price,
   }));
 
   const linePath = coords
@@ -169,6 +179,7 @@ export function computeChartGeometry(input: ChartGeometryInput): ChartGeometry |
     periodChangePct,
     linePath,
     areaPath,
+    plottedPoints: coords,
     lastPoint: coords[coords.length - 1],
     buyLineY,
     buyPin,
@@ -179,6 +190,26 @@ export function computeChartGeometry(input: ChartGeometryInput): ChartGeometry |
 
 function round1(n: number): number {
   return Math.round(n * 10) / 10;
+}
+
+/**
+ * Finds the plotted chart point closest horizontally to an inspected touch/click X coordinate.
+ */
+export function findNearestPlottedPoint(
+  plottedPoints: PlottedPoint[],
+  targetX: number
+): PlottedPoint | null {
+  if (plottedPoints.length === 0 || !Number.isFinite(targetX)) return null;
+  let best = plottedPoints[0];
+  let bestDist = Math.abs(best.x - targetX);
+  for (let i = 1; i < plottedPoints.length; i++) {
+    const dist = Math.abs(plottedPoints[i].x - targetX);
+    if (dist < bestDist) {
+      bestDist = dist;
+      best = plottedPoints[i];
+    }
+  }
+  return best;
 }
 
 export interface HoldProgress {

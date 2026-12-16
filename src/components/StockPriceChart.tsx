@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
+  type GestureResponderEvent,
   type LayoutChangeEvent,
   Pressable,
   StyleSheet,
@@ -24,9 +25,11 @@ import {
   type ChartRange,
   chooseDefaultChartRange,
   computeChartGeometry,
+  findNearestPlottedPoint,
+  type PlottedPoint,
   type PricePoint,
 } from '@/utils/chartSeries';
-import { formatCurrency, formatPercent } from '@/utils/format';
+import { formatCurrency, formatDateShort, formatPercent } from '@/utils/format';
 
 interface StockPriceChartProps {
   trade: Trade;
@@ -44,11 +47,15 @@ export function StockPriceChart({ trade, refreshNonce = 0 }: StockPriceChartProp
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [chartWidth, setChartWidth] = useState(320);
+  const [inspectedPoint, setInspectedPoint] = useState<PlottedPoint | null>(null);
+
+  const isWatching = trade.status === 'watching';
 
   useEffect(() => {
     let active = true;
     setLoading(true);
     setError(null);
+    setInspectedPoint(null);
 
     void fetchPriceHistory(trade.symbol, range, refreshNonce > 0)
       .then((pts) => {
@@ -96,6 +103,28 @@ export function StockPriceChart({ trade, refreshNonce = 0 }: StockPriceChartProp
     }
   };
 
+  const handleInspectEvent = (e: GestureResponderEvent) => {
+    if (!geom) return;
+    const nativeEv = e.nativeEvent as unknown as {
+      locationX?: number;
+      offsetX?: number;
+    };
+    const x =
+      typeof nativeEv.locationX === 'number' && Number.isFinite(nativeEv.locationX)
+        ? nativeEv.locationX
+        : typeof nativeEv.offsetX === 'number' && Number.isFinite(nativeEv.offsetX)
+          ? nativeEv.offsetX
+          : null;
+    if (x === null) return;
+    const nearest = findNearestPlottedPoint(geom.plottedPoints, x);
+    if (nearest) setInspectedPoint(nearest);
+  };
+
+  const inspectedDeltaPct =
+    inspectedPoint && trade.buyPrice > 0
+      ? ((inspectedPoint.price - trade.buyPrice) / trade.buyPrice) * 100
+      : null;
+
   const lineColor =
     geom && geom.lastPrice >= trade.buyPrice ? c.profit : c.loss;
 
@@ -110,11 +139,38 @@ export function StockPriceChart({ trade, refreshNonce = 0 }: StockPriceChartProp
       ]}>
       {/* Header + Range Selector */}
       <View style={styles.headerRow}>
-        <View>
+        <View style={{ flexShrink: 1 }}>
           <Text style={[styles.sectionLabel, { color: c.accent }]}>
-            PRICE CHART & BUY POINT
+            {isWatching ? 'PRICE CHART & TARGET ENTRY' : 'PRICE CHART & BUY POINT'}
           </Text>
-          {geom && (
+          {inspectedPoint ? (
+            <View style={styles.inspectRow}>
+              <Text style={[styles.subText, { color: c.text, fontWeight: '700' }]}>
+                {formatDateShort(inspectedPoint.tsMs)} ·{' '}
+                {formatCurrency(inspectedPoint.price)}
+                {inspectedDeltaPct !== null ? (
+                  <Text
+                    style={{
+                      color: inspectedDeltaPct >= 0 ? c.profit : c.loss,
+                      fontWeight: '700',
+                      fontVariant: ['tabular-nums'],
+                    }}>
+                    {' '}
+                    ({formatPercent(inspectedDeltaPct)} vs{' '}
+                    {isWatching ? 'entry' : 'buy'})
+                  </Text>
+                ) : null}
+              </Text>
+              <Pressable
+                onPress={() => setInspectedPoint(null)}
+                hitSlop={6}
+                accessibilityLabel="Clear chart selection">
+                <Text style={[styles.clearInspect, { color: c.accent }]}>
+                  Reset
+                </Text>
+              </Pressable>
+            </View>
+          ) : geom ? (
             <Text style={[styles.subText, { color: c.textSecondary }]}>
               {activeRangeLabel} change:{' '}
               <Text
@@ -125,8 +181,9 @@ export function StockPriceChart({ trade, refreshNonce = 0 }: StockPriceChartProp
                 }}>
                 {formatPercent(geom.periodChangePct)}
               </Text>
+              {' · Tap chart to inspect'}
             </Text>
-          )}
+          ) : null}
         </View>
 
         <View style={styles.rangeRow}>
@@ -184,98 +241,137 @@ export function StockPriceChart({ trade, refreshNonce = 0 }: StockPriceChartProp
               {loading && <ActivityIndicator size="small" color={c.accent} />}
             </View>
 
-            <Svg width={chartWidth} height={CHART_HEIGHT}>
-              <Defs>
-                <LinearGradient id="priceAreaGrad" x1="0" y1="0" x2="0" y2="1">
-                  <Stop offset="0" stopColor={lineColor} stopOpacity="0.28" />
-                  <Stop offset="1" stopColor={lineColor} stopOpacity="0.02" />
-                </LinearGradient>
-              </Defs>
+            <View
+              onStartShouldSetResponder={() => true}
+              onMoveShouldSetResponder={() => true}
+              onResponderGrant={handleInspectEvent}
+              onResponderMove={handleInspectEvent}
+              accessible
+              accessibilityLabel={`${trade.symbol} interactive price chart`}>
+              <Svg width={chartWidth} height={CHART_HEIGHT}>
+                <Defs>
+                  <LinearGradient id="priceAreaGrad" x1="0" y1="0" x2="0" y2="1">
+                    <Stop offset="0" stopColor={lineColor} stopOpacity="0.28" />
+                    <Stop offset="1" stopColor={lineColor} stopOpacity="0.02" />
+                  </LinearGradient>
+                </Defs>
 
-              {/* Target sell price guide line */}
-              {geom.targetLineY !== null && (
+                {/* Target sell price guide line */}
+                {geom.targetLineY !== null && (
+                  <Line
+                    x1={6}
+                    y1={geom.targetLineY}
+                    x2={chartWidth - 6}
+                    y2={geom.targetLineY}
+                    stroke={c.profit}
+                    strokeWidth={1.2}
+                    strokeDasharray="4,4"
+                    opacity={0.85}
+                  />
+                )}
+
+                {/* Buy / Target Entry price horizontal guide line */}
                 <Line
                   x1={6}
-                  y1={geom.targetLineY}
+                  y1={geom.buyLineY}
                   x2={chartWidth - 6}
-                  y2={geom.targetLineY}
-                  stroke={c.profit}
-                  strokeWidth={1.2}
-                  strokeDasharray="4,4"
-                  opacity={0.85}
+                  y2={geom.buyLineY}
+                  stroke={c.accent}
+                  strokeWidth={1.3}
+                  strokeDasharray="5,4"
+                  opacity={0.9}
                 />
-              )}
 
-              {/* Buy price horizontal guide line */}
-              <Line
-                x1={6}
-                y1={geom.buyLineY}
-                x2={chartWidth - 6}
-                y2={geom.buyLineY}
-                stroke={c.accent}
-                strokeWidth={1.3}
-                strokeDasharray="5,4"
-                opacity={0.9}
-              />
+                {/* Area fill + Price Curve */}
+                <Path d={geom.areaPath} fill="url(#priceAreaGrad)" />
+                <Path
+                  d={geom.linePath}
+                  fill="none"
+                  stroke={lineColor}
+                  strokeWidth={2.2}
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                />
 
-              {/* Area fill + Price Curve */}
-              <Path d={geom.areaPath} fill="url(#priceAreaGrad)" />
-              <Path
-                d={geom.linePath}
-                fill="none"
-                stroke={lineColor}
-                strokeWidth={2.2}
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              />
+                {/* Buy Point Pin (hidden for Watchlist items since not bought yet) */}
+                {!isWatching && geom.buyPin.inRange && (
+                  <>
+                    <Circle
+                      cx={geom.buyPin.x}
+                      cy={geom.buyPin.y}
+                      r={8}
+                      fill={c.accent}
+                      opacity={0.22}
+                    />
+                    <Circle
+                      cx={geom.buyPin.x}
+                      cy={geom.buyPin.y}
+                      r={4.5}
+                      fill={c.accent}
+                      stroke={c.surface}
+                      strokeWidth={1.8}
+                    />
+                  </>
+                )}
 
-              {/* Buy Point Pin */}
-              {geom.buyPin.inRange && (
-                <>
+                {/* Closed Sell Point Pin */}
+                {geom.sellPin && geom.sellPin.inRange && (
                   <Circle
-                    cx={geom.buyPin.x}
-                    cy={geom.buyPin.y}
-                    r={8}
-                    fill={c.accent}
-                    opacity={0.22}
-                  />
-                  <Circle
-                    cx={geom.buyPin.x}
-                    cy={geom.buyPin.y}
+                    cx={geom.sellPin.x}
+                    cy={geom.sellPin.y}
                     r={4.5}
-                    fill={c.accent}
+                    fill={c.warning}
                     stroke={c.surface}
                     strokeWidth={1.8}
                   />
-                </>
-              )}
+                )}
 
-              {/* Closed Sell Point Pin */}
-              {geom.sellPin && geom.sellPin.inRange && (
+                {/* Interactive Crosshair Scrub Indicator */}
+                {inspectedPoint && (
+                  <>
+                    <Line
+                      x1={inspectedPoint.x}
+                      y1={10}
+                      x2={inspectedPoint.x}
+                      y2={CHART_HEIGHT - 10}
+                      stroke={c.textSecondary}
+                      strokeWidth={1}
+                      strokeDasharray="3,3"
+                      opacity={0.85}
+                    />
+                    <Circle
+                      cx={inspectedPoint.x}
+                      cy={inspectedPoint.y}
+                      r={8}
+                      fill={c.text}
+                      opacity={0.18}
+                    />
+                    <Circle
+                      cx={inspectedPoint.x}
+                      cy={inspectedPoint.y}
+                      r={4.5}
+                      fill={lineColor}
+                      stroke={c.text}
+                      strokeWidth={2}
+                    />
+                  </>
+                )}
+
+                {/* Latest market price dot */}
                 <Circle
-                  cx={geom.sellPin.x}
-                  cy={geom.sellPin.y}
-                  r={4.5}
-                  fill={c.warning}
-                  stroke={c.surface}
-                  strokeWidth={1.8}
+                  cx={geom.lastPoint.x}
+                  cy={geom.lastPoint.y}
+                  r={3.5}
+                  fill={lineColor}
                 />
-              )}
-
-              {/* Latest market price dot */}
-              <Circle
-                cx={geom.lastPoint.x}
-                cy={geom.lastPoint.y}
-                r={3.5}
-                fill={lineColor}
-              />
-            </Svg>
+              </Svg>
+            </View>
 
             <View style={styles.axisBottom}>
               <Text style={[styles.axisText, { color: c.textMuted }]}>
                 Low {formatCurrency(geom.minPrice)}
               </Text>
-              {!geom.buyPin.inRange && (
+              {!isWatching && !geom.buyPin.inRange && (
                 <Text style={[styles.axisText, { color: c.accent }]}>
                   ← Bought before {activeRangeLabel} window
                 </Text>
@@ -290,7 +386,8 @@ export function StockPriceChart({ trade, refreshNonce = 0 }: StockPriceChartProp
         <View style={styles.legendItem}>
           <View style={[styles.dot, { backgroundColor: c.accent }]} />
           <Text style={[styles.legendText, { color: c.textSecondary }]}>
-            Buy {formatCurrency(trade.buyPrice)}
+            {isWatching ? 'Entry ' : 'Buy '}
+            {formatCurrency(trade.buyPrice)}
           </Text>
         </View>
 
@@ -337,6 +434,18 @@ const styles = StyleSheet.create({
   },
   subText: {
     fontSize: 12,
+    marginTop: 2,
+    fontVariant: ['tabular-nums'],
+  },
+  inspectRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    gap: 8,
+  },
+  clearInspect: {
+    fontSize: 11,
+    fontWeight: '800',
     marginTop: 2,
   },
   rangeRow: {

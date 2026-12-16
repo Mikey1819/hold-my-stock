@@ -32,6 +32,7 @@ import {
   chooseDefaultChartRange,
   computeChartGeometry,
   computeHoldProgress,
+  findNearestPlottedPoint,
 } from '../src/utils/chartSeries.ts';
 import { formatTradeReceipt } from '../src/utils/format.ts';
 import {
@@ -1116,4 +1117,37 @@ test('formatTradeReceipt respects Privacy Mode and formats Open, Watchlist, and 
   assert.match(closedPrivate, /Return \+15\.00%/);
   assert.ok(!closedPrivate.includes('+$450.00'), 'Privacy closed receipt must hide dollar P/L');
   assert.match(closedPrivate, /Reflection: Hit target cleanly\./);
+});
+
+test('findNearestPlottedPoint selects exact chart point for interactive crosshair scrubbing', () => {
+  const base = Date.UTC(2026, 10, 1, 16, 0, 0);
+  const geom = computeChartGeometry({
+    points: [
+      { tsMs: base, price: 100 },
+      { tsMs: base + 10 * DAY_MS, price: 115 },
+      { tsMs: base + 20 * DAY_MS, price: 108 },
+      { tsMs: base + 30 * DAY_MS, price: 125 },
+    ],
+    width: 312,
+    height: 172,
+    buyAt: base + 10 * DAY_MS,
+    buyPrice: 115,
+    targetSellPrice: 135,
+    sellAt: null,
+    sellPrice: null,
+  });
+
+  assert.ok(geom);
+  assert.equal(geom.plottedPoints.length, 4);
+
+  const leftEdge = findNearestPlottedPoint(geom.plottedPoints, 0);
+  assert.equal(leftEdge?.price, 100);
+
+  const mid = findNearestPlottedPoint(geom.plottedPoints, 106);
+  assert.equal(mid?.price, 115);
+
+  const rightEdge = findNearestPlottedPoint(geom.plottedPoints, 999);
+  assert.equal(rightEdge?.price, 125);
+
+  assert.equal(findNearestPlottedPoint([], 50), null);
 });
