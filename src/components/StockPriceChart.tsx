@@ -18,16 +18,17 @@ import Svg, {
 } from 'react-native-svg';
 
 import { usePalette } from '@/hooks/use-palette';
+import { useSettings } from '@/hooks/use-settings';
 import { fetchPriceHistory } from '@/services/marketData';
 import type { Trade } from '@/types/trade';
 import {
   CHART_RANGES,
   type ChartRange,
-  chooseDefaultChartRange,
   computeChartGeometry,
   findNearestPlottedPoint,
   type PlottedPoint,
   type PricePoint,
+  resolveInitialChartRange,
 } from '@/utils/chartSeries';
 import { formatCurrency, formatDateShort, formatPercent } from '@/utils/format';
 
@@ -40,8 +41,9 @@ const CHART_HEIGHT = 172;
 
 export function StockPriceChart({ trade, refreshNonce = 0 }: StockPriceChartProps) {
   const c = usePalette();
+  const { settings } = useSettings();
   const [range, setRange] = useState<ChartRange>(() =>
-    chooseDefaultChartRange(trade.buyAt)
+    resolveInitialChartRange(settings.defaultChartRange, trade.buyAt)
   );
   const [points, setPoints] = useState<PricePoint[]>([]);
   const [loading, setLoading] = useState(true);

@@ -25,6 +25,15 @@ export function chooseDefaultChartRange(
   return '1y';
 }
 
+export function resolveInitialChartRange(
+  preference: 'auto' | ChartRange,
+  buyAtMs: number,
+  nowMs: number = Date.now()
+): ChartRange {
+  if (preference !== 'auto') return preference;
+  return chooseDefaultChartRange(buyAtMs, nowMs);
+}
+
 export interface ChartGeometryInput {
   points: PricePoint[];
   width: number;

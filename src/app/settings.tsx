@@ -37,6 +37,8 @@ import {
 } from '@/services/backupStorage';
 import { sendTestNotification } from '@/services/notifications';
 import {
+  CHART_RANGE_PREF_OPTIONS,
+  type ChartRangePreference,
   DUE_SOON_OPTIONS,
   type DueSoonWindowDays,
   type HoldingsSortMode,
@@ -505,6 +507,43 @@ export default function SettingsScreen() {
             accessibilityLabel="Show Price Chart on Trade Detail"
           />
         </View>
+
+        {settings.showChartsOnDetail && (
+          <View style={{ gap: 6 }}>
+            <Text style={[styles.fieldLabel, { color: c.textSecondary }]}>
+              Default Price Chart Range
+            </Text>
+            <View style={styles.segmentRow}>
+              {CHART_RANGE_PREF_OPTIONS.map((opt) => {
+                const active = settings.defaultChartRange === opt.id;
+                return (
+                  <Pressable
+                    key={opt.id}
+                    onPress={() =>
+                      void updateSettings({
+                        defaultChartRange: opt.id as ChartRangePreference,
+                      })
+                    }
+                    style={[
+                      styles.segmentBtn,
+                      {
+                        backgroundColor: active ? c.accent : c.surfaceAlt,
+                        borderColor: active ? c.accent : c.border,
+                      },
+                    ]}>
+                    <Text
+                      style={[
+                        styles.segmentText,
+                        { color: active ? c.accentText : c.text },
+                      ]}>
+                      {opt.label}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+          </View>
+        )}
 
         <View style={[styles.switchRow, { borderTopColor: c.border }]}>
           <View style={{ flex: 1 }}>

@@ -9,6 +9,15 @@ export type SellHorizonMonths = 1 | 3 | 6 | 12 | 24;
 export type ReminderLeadDays = 0 | 1 | 3 | 7;
 export type DueSoonWindowDays = 7 | 14 | 30;
 export type TargetUpsidePreset = null | 15 | 20 | 30 | 50;
+export type ChartRangePreference = 'auto' | '1mo' | '3mo' | '6mo' | '1y';
+
+export const CHART_RANGE_PREF_OPTIONS: { id: ChartRangePreference; label: string }[] = [
+  { id: 'auto', label: 'Auto' },
+  { id: '1mo', label: '1M' },
+  { id: '3mo', label: '3M' },
+  { id: '6mo', label: '6M' },
+  { id: '1y', label: '1Y' },
+];
 
 export const DEFAULT_QUICK_TICKERS: string[] = [
   'AAPL',
@@ -39,6 +48,7 @@ export interface UserSettings {
   reminderLeadDays: ReminderLeadDays;
   dueSoonWindowDays: DueSoonWindowDays;
   showChartsOnDetail: boolean;
+  defaultChartRange: ChartRangePreference;
   showPortfolioAllocation: boolean;
   defaultSort: HoldingsSortMode;
   thesisTags: string[];
@@ -58,6 +68,7 @@ export const DEFAULT_USER_SETTINGS: UserSettings = {
   reminderLeadDays: 1,
   dueSoonWindowDays: 14,
   showChartsOnDetail: true,
+  defaultChartRange: 'auto',
   showPortfolioAllocation: true,
   defaultSort: 'sell_date',
   thesisTags: [...DEFAULT_THESIS_TAGS],
@@ -106,6 +117,7 @@ const VALID_SORTS = new Set<HoldingsSortMode>(['sell_date', 'best_pnl', 'newest'
 const VALID_HORIZONS = new Set<SellHorizonMonths>([1, 3, 6, 12, 24]);
 const VALID_LEAD_DAYS = new Set<ReminderLeadDays>([0, 1, 3, 7]);
 const VALID_DUE_SOON = new Set<DueSoonWindowDays>([7, 14, 30]);
+const VALID_CHART_RANGES = new Set<ChartRangePreference>(['auto', '1mo', '3mo', '6mo', '1y']);
 const VALID_TARGET_UPSIDE = new Set<number>([15, 20, 30, 50]);
 const TICKER_REGEX = /^[A-Z]{1,6}(?:-[A-Z])?$/;
 
@@ -155,6 +167,12 @@ export function normalizeUserSettings(raw: unknown): UserSettings {
   const dueSoonWindowDays = VALID_DUE_SOON.has(rawDueSoon)
     ? rawDueSoon
     : DEFAULT_USER_SETTINGS.dueSoonWindowDays;
+
+  const defaultChartRange = VALID_CHART_RANGES.has(
+    r.defaultChartRange as ChartRangePreference
+  )
+    ? (r.defaultChartRange as ChartRangePreference)
+    : DEFAULT_USER_SETTINGS.defaultChartRange;
 
   const rawUpside = r.defaultTargetUpsidePct;
   const defaultTargetUpsidePct: TargetUpsidePreset =
@@ -206,6 +224,7 @@ export function normalizeUserSettings(raw: unknown): UserSettings {
       typeof r.showChartsOnDetail === 'boolean'
         ? r.showChartsOnDetail
         : DEFAULT_USER_SETTINGS.showChartsOnDetail,
+    defaultChartRange,
     showPortfolioAllocation:
       typeof r.showPortfolioAllocation === 'boolean'
         ? r.showPortfolioAllocation

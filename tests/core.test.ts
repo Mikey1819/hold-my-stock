@@ -33,6 +33,7 @@ import {
   computeChartGeometry,
   computeHoldProgress,
   findNearestPlottedPoint,
+  resolveInitialChartRange,
 } from '../src/utils/chartSeries.ts';
 import { formatTradeReceipt } from '../src/utils/format.ts';
 import {
@@ -1150,4 +1151,21 @@ test('findNearestPlottedPoint selects exact chart point for interactive crosshai
   assert.equal(rightEdge?.price, 125);
 
   assert.equal(findNearestPlottedPoint([], 50), null);
+});
+
+test('defaultChartRange preference normalizes, round-trips through backup, and resolves initial chart window', () => {
+  const now = Date.UTC(2026, 11, 16, 12, 0, 0);
+  const recentBuy = now - 10 * DAY_MS;
+
+  assert.equal(resolveInitialChartRange('auto', recentBuy, now), '1mo');
+  assert.equal(resolveInitialChartRange('1y', recentBuy, now), '1y');
+  assert.equal(resolveInitialChartRange('6mo', recentBuy, now), '6mo');
+
+  const s = normalizeUserSettings({ defaultChartRange: '1y' });
+  assert.equal(s.defaultChartRange, '1y');
+  const invalid = normalizeUserSettings({ defaultChartRange: '5y' });
+  assert.equal(invalid.defaultChartRange, 'auto');
+
+  const parsed = parseBackupPayload(serializeBackup([], [], now, s));
+  assert.equal(parsed.settings?.defaultChartRange, '1y');
 });
