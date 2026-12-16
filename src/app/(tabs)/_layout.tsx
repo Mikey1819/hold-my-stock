@@ -109,6 +109,20 @@ export default function TabsLayout() {
         }}
       />
       <Tabs.Screen
+        name="calculator"
+        options={{
+          title: 'Profit Calculator',
+          tabBarLabel: 'Calc',
+          tabBarIcon: ({ color, focused }) => (
+            <Ionicons
+              name={focused ? 'calculator' : 'calculator-outline'}
+              size={22}
+              color={typeof color === 'string' ? color : c.textMuted}
+            />
+          ),
+        }}
+      />
+      <Tabs.Screen
         name="history"
         options={{
           title: 'Closed Trades',

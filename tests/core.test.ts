@@ -29,6 +29,11 @@ import {
   pickNextCatalyst,
 } from '../src/utils/analytics.ts';
 import {
+  buildSellPriceScenarios,
+  calculateRequiredSellPriceForProfit,
+  simulateSellProfit,
+} from '../src/utils/calculator.ts';
+import {
   chooseDefaultChartRange,
   computeChartGeometry,
   computeHoldProgress,
@@ -1315,4 +1320,86 @@ test('fees & break-even flow through history analytics, chart geometry, receipt 
   assert.ok(rowLine.includes('1510.00'));
   assert.ok(rowLine.includes('305.00'));
   assert.ok(rowLine.includes('-5.00'));
+});
+
+test('profit calculator simulates full/partial exits with pro-rata fees, reverse profit goals, and scenario ladder', () => {
+  // Full exit on 5 sh bought @ $310.01 with $12.50 buy + $12.50 sell fees, simulated at $365.81
+  const full = simulateSellProfit({
+    buyPrice: 310.01,
+    totalShares: 5,
+    sellPrice: 365.81,
+    buyFees: 12.5,
+    sellFees: 12.5,
+  });
+  assert.ok(full);
+  assert.equal(full.isPartialSell, false);
+  assert.equal(full.stockCost, 1550.05);
+  assert.equal(full.totalSpend, 1562.55);
+  assert.equal(full.grossProceeds, 1829.05);
+  assert.equal(full.netProceeds, 1816.55);
+  assert.equal(full.grossProfit, 279);
+  assert.equal(full.cleanProfit, 254);
+  assert.equal(full.breakEvenSellPrice, 315.01);
+  assert.equal(full.isAboveBreakEven, true);
+  assert.equal(full.cushionAboveBreakEvenPerShare, 50.8);
+
+  // Partial exit (50% = 2.5 of 5 sh) prorates buy fees ($12.50 -> $6.25) while applying full sell fee ($12.50)
+  const half = simulateSellProfit({
+    buyPrice: 310,
+    totalShares: 5,
+    sellShares: 2.5,
+    sellPrice: 314,
+    buyFees: 12.5,
+    sellFees: 12.5,
+  });
+  assert.ok(half);
+  assert.equal(half.isPartialSell, true);
+  assert.equal(half.effectiveShares, 2.5);
+  assert.equal(half.allocatedBuyFees, 6.25);
+  assert.equal(half.appliedSellFees, 12.5);
+  assert.equal(half.totalSpend, 781.25); // 775 + 6.25
+  assert.equal(half.netProceeds, 772.5); // 785 - 12.5
+  assert.equal(half.cleanProfit, -8.75); // Gross +$10, but net -$8.75 after $18.75 fees!
+  assert.equal(half.breakEvenSellPrice, 317.5); // (775 + 18.75) / 2.5 = 317.50
+  assert.equal(half.isAboveBreakEven, false);
+  assert.equal(half.gapToBreakEvenPerShare, 3.5);
+
+  // Reverse goal solver: minimum price to earn >= $500 clean profit on 3 shares bought @ $100 with $5 + $5 fees
+  // (300 + 5 + 5 + 500) / 3 = 270.00 exactly; for $250 -> (300 + 10 + 250) / 3 = 186.666... -> $186.67
+  assert.equal(calculateRequiredSellPriceForProfit(100, 3, 500, 5, 5), 270);
+  const req250 = calculateRequiredSellPriceForProfit(100, 3, 250, 5, 5);
+  assert.equal(req250, 186.67);
+  const verify250 = simulateSellProfit({
+    buyPrice: 100,
+    totalShares: 3,
+    sellPrice: req250!,
+    buyFees: 5,
+    sellFees: 5,
+  });
+  assert.ok(verify250 && verify250.cleanProfit >= 250);
+
+  // Scenario ladder sorts ascending, deduplicates identical prices preferring semantic labels
+  const rows = buildSellPriceScenarios({
+    buyPrice: 100,
+    totalShares: 10,
+    buyFees: 10,
+    sellFees: 10,
+    livePrice: 110, // collides with +10% -> must keep 'Live price' label!
+    targetSellPrice: 130,
+  });
+  assert.ok(rows.length >= 6);
+  for (let i = 1; i < rows.length; i++) {
+    assert.ok(rows[i].sellPrice > rows[i - 1].sellPrice);
+  }
+  const at110 = rows.filter((r) => Math.abs(r.sellPrice - 110) < 0.01);
+  assert.equal(at110.length, 1);
+  assert.equal(at110[0].label, 'Live price');
+  assert.equal(rows[0].label, 'Break-even');
+  assert.equal(rows[0].sellPrice, 102);
+  assert.equal(rows[0].cleanProfit, 0);
+
+  // Invalid inputs return null / empty safely
+  assert.equal(simulateSellProfit({ buyPrice: 0, totalShares: 5, sellPrice: 100 }), null);
+  assert.equal(calculateRequiredSellPriceForProfit(100, 0, 100), null);
+  assert.deepEqual(buildSellPriceScenarios({ buyPrice: -5, totalShares: 10 }), []);
 });

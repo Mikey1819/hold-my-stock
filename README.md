@@ -19,6 +19,7 @@ Future updates install directly over your current app — all your trades, notes
 
 - **Log Your Buy & Reason** — Pick a US stock and buy date/time to auto-fill the market price (or type your exact fill price), then write down why you bought it before hindsight kicks in.
 - **Total Spend, Clean Profit & Break-Even Price** — Enter broker fees/tax or your total spend directly. HoldMyStock calculates your clean profit after fees and shows a dedicated **Sell Above to Profit** price (plus a break-even line on the price chart).
+- **Profit Calculator** — Pick any stock you hold or watch (or test a custom trade) to simulate selling full or partial shares at any price, compare exit scenarios in one tap, or enter a desired profit goal to see the sell price you need.
 - **Planned Sell Time & Reminders** — Choose when you plan to sell (`1M`, `3M`, `6M`, `1Y`, `2Y`, or a custom date), add an optional target price or exit rule, and get reminders before your planned sell date.
 - **Average In & Track Check-Ins** — Add more shares later to update your average cost and break-even price automatically, and jot down quick check-in notes as your thesis plays out.
 - **Watchlist** — Save stocks you are thinking about buying, follow their upcoming events and news, and move them to Holdings in one tap once you buy.

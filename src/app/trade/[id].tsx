@@ -1447,64 +1447,87 @@ export default function TradeDetailScreen() {
         </View>
 
         {/* Actions */}
-        <View style={styles.actionRow}>
-          {isWatching ? (
-            <Pressable
-              onPress={openConvertModal}
-              style={[styles.primaryAction, { backgroundColor: c.accent }]}>
-              <Ionicons name="checkmark-circle-outline" size={18} color={c.accentText} />
-              <Text style={[styles.primaryActionText, { color: c.accentText }]}>
-                Mark as Bought
-              </Text>
-            </Pressable>
-          ) : !isClosed ? (
-            <>
+        <View style={styles.actionsWrap}>
+          <View style={styles.actionRow}>
+            {isWatching ? (
               <Pressable
-                onPress={openAddSharesModal}
+                onPress={openConvertModal}
+                style={[styles.primaryAction, { backgroundColor: c.accent }]}>
+                <Ionicons name="checkmark-circle-outline" size={18} color={c.accentText} />
+                <Text style={[styles.primaryActionText, { color: c.accentText }]}>
+                  Mark as Bought
+                </Text>
+              </Pressable>
+            ) : !isClosed ? (
+              <>
+                <Pressable
+                  onPress={openAddSharesModal}
+                  style={[
+                    styles.secondaryAction,
+                    { flex: 1, backgroundColor: c.surface, borderColor: c.accent },
+                  ]}>
+                  <Ionicons name="add-circle-outline" size={18} color={c.accent} />
+                  <Text style={[styles.secondaryActionText, { color: c.accent }]}>
+                    Add Shares
+                  </Text>
+                </Pressable>
+
+                <Pressable
+                  onPress={openCloseModal}
+                  style={[styles.primaryAction, { backgroundColor: c.accent }]}>
+                  <Ionicons name="checkmark-done" size={18} color={c.accentText} />
+                  <Text style={[styles.primaryActionText, { color: c.accentText }]}>
+                    Close Position
+                  </Text>
+                </Pressable>
+              </>
+            ) : (
+              <Pressable
+                onPress={() => void reopenClosedTrade(trade.id)}
+                style={[
+                  styles.primaryAction,
+                  { backgroundColor: c.surfaceAlt, borderColor: c.border, borderWidth: 1 },
+                ]}>
+                <Ionicons name="refresh" size={18} color={c.text} />
+                <Text style={[styles.primaryActionText, { color: c.text }]}>
+                  Reopen Position
+                </Text>
+              </Pressable>
+            )}
+          </View>
+
+          <View style={styles.actionRow}>
+            {!isClosed && (
+              <Pressable
+                onPress={() =>
+                  router.push({
+                    pathname: '/(tabs)/calculator',
+                    params: { tradeId: trade.id },
+                  })
+                }
                 style={[
                   styles.secondaryAction,
-                  { backgroundColor: c.surface, borderColor: c.accent },
+                  { flex: 1, backgroundColor: c.surface, borderColor: c.border },
                 ]}>
-                <Ionicons name="add-circle-outline" size={18} color={c.accent} />
-                <Text style={[styles.secondaryActionText, { color: c.accent }]}>
-                  Add Shares
+                <Ionicons name="calculator-outline" size={17} color={c.accent} />
+                <Text style={[styles.secondaryActionText, { color: c.text }]}>
+                  Profit Calculator
                 </Text>
               </Pressable>
+            )}
 
-              <Pressable
-                onPress={openCloseModal}
-                style={[styles.primaryAction, { backgroundColor: c.accent }]}>
-                <Ionicons name="checkmark-done" size={18} color={c.accentText} />
-                <Text style={[styles.primaryActionText, { color: c.accentText }]}>
-                  Close
-                </Text>
-              </Pressable>
-            </>
-          ) : (
             <Pressable
-              onPress={() => void reopenClosedTrade(trade.id)}
+              onPress={() => void handleCopyReceipt()}
               style={[
-                styles.primaryAction,
-                { backgroundColor: c.surfaceAlt, borderColor: c.border, borderWidth: 1 },
+                styles.secondaryAction,
+                { flex: 1, backgroundColor: c.surface, borderColor: c.border },
               ]}>
-              <Ionicons name="refresh" size={18} color={c.text} />
-              <Text style={[styles.primaryActionText, { color: c.text }]}>
-                Reopen Position
+              <Ionicons name="copy-outline" size={17} color={c.accent} />
+              <Text style={[styles.secondaryActionText, { color: c.text }]}>
+                Copy Receipt
               </Text>
             </Pressable>
-          )}
-
-          <Pressable
-            onPress={() => void handleCopyReceipt()}
-            style={[
-              styles.secondaryAction,
-              { backgroundColor: c.surface, borderColor: c.border },
-            ]}>
-            <Ionicons name="copy-outline" size={18} color={c.accent} />
-            <Text style={[styles.secondaryActionText, { color: c.text }]}>
-              Copy
-            </Text>
-          </Pressable>
+          </View>
         </View>
 
         {/* Per-Stock Upcoming Events & News */}
@@ -2801,6 +2824,9 @@ const styles = StyleSheet.create({
   switchSub: {
     fontSize: 12,
     marginTop: 1,
+  },
+  actionsWrap: {
+    gap: 8,
   },
   actionRow: {
     flexDirection: 'row',
