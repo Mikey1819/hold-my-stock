@@ -150,6 +150,9 @@ export default function TradeDetailScreen() {
   const [draftSellLabel, setDraftSellLabel] = useState('');
   const [draftTargetPrice, setDraftTargetPrice] = useState('');
   const [draftExitCondition, setDraftExitCondition] = useState('');
+  const [draftWatchDirection, setDraftWatchDirection] =
+    useState<PriceAlertDirection>('at_or_below');
+  const [draftWatchDirManual, setDraftWatchDirManual] = useState(false);
   const [syncingEditPrice, setSyncingEditPrice] = useState(false);
   const [editSyncHint, setEditSyncHint] = useState<string | null>(null);
 
@@ -435,6 +438,8 @@ export default function TradeDetailScreen() {
       trade.targetSellPrice !== null ? String(trade.targetSellPrice) : ''
     );
     setDraftExitCondition(trade.exitCondition ?? '');
+    setDraftWatchDirection(watchDirection);
+    setDraftWatchDirManual(false);
     setEditSyncHint(null);
     setEditModalVisible(true);
   };
@@ -473,6 +478,20 @@ export default function TradeDetailScreen() {
 
   const handleDraftBuyPriceChange = (val: string) => {
     setDraftBuyPrice(val);
+    if (isWatching) {
+      if (!draftWatchDirManual) {
+        const num = parseNumericInput(val);
+        if (Number.isFinite(num) && num > 0) {
+          setDraftWatchDirection(
+            inferWatchlistAlertDirection(
+              num,
+              activeQuote?.price ?? trade.marketPriceAtBuy
+            )
+          );
+        }
+      }
+      return;
+    }
     syncDraftSpend(val, draftShares, draftSpendSource, draftBuyFees, draftTotalSpend);
   };
 
@@ -580,7 +599,12 @@ export default function TradeDetailScreen() {
   const handleConfirmEdit = async () => {
     const parsedBuyPrice = parseNumericInput(draftBuyPrice);
     if (!Number.isFinite(parsedBuyPrice) || parsedBuyPrice <= 0) {
-      notify('Invalid buy price', 'Buy price must be a positive number.');
+      notify(
+        isWatching ? 'Invalid target entry price' : 'Invalid buy price',
+        isWatching
+          ? 'Target entry price must be a positive USD number.'
+          : 'Buy price must be a positive number.'
+      );
       return;
     }
     const parsedShares = draftShares.trim()
@@ -642,8 +666,10 @@ export default function TradeDetailScreen() {
     await editTrade(trade.id, {
       buyAt: draftBuyAt,
       buyPrice: parsedBuyPrice,
-      marketPriceAtBuy: draftMarketPriceAtBuy,
-      shares: parsedShares,
+      marketPriceAtBuy: isWatching
+        ? activeQuote?.price ?? draftMarketPriceAtBuy
+        : draftMarketPriceAtBuy,
+      shares: isWatching ? null : parsedShares,
       buyFees:
         isWatching
           ? null
@@ -663,6 +689,9 @@ export default function TradeDetailScreen() {
       targetSellPrice: parsedTarget,
       exitCondition: draftExitCondition.trim() || null,
     });
+    if (isWatching && trade.reminderEnabled) {
+      await setPriceAlertDirection(trade.id, draftWatchDirection);
+    }
     setEditModalVisible(false);
   };
 
@@ -1062,21 +1091,40 @@ export default function TradeDetailScreen() {
 
           {/* Linked Buy Price & Time Receipt Grid */}
           <View style={[styles.grid, { borderTopColor: c.border }]}>
-            <View style={styles.gridItem}>
-              <Text style={[styles.metaLabel, { color: c.textMuted }]}>
-                {isWatching ? 'TARGET ENTRY' : 'BUY PRICE'}
-              </Text>
-              <Text style={[styles.metaVal, { color: c.text }]}>
-                {formatCurrency(trade.buyPrice)}
-              </Text>
-              {!isWatching &&
-                trade.marketPriceAtBuy !== null &&
-                Math.abs(trade.marketPriceAtBuy - trade.buyPrice) >= 0.01 && (
-                  <Text style={[styles.metaSub, { color: c.textSecondary }]}>
-                    Market: {formatCurrency(trade.marketPriceAtBuy)}
+            {isWatching ? (
+              <Pressable
+                onPress={openEditModal}
+                accessibilityLabel="Edit target entry price"
+                style={styles.gridItem}>
+                <View style={styles.inlineEditHeader}>
+                  <Text style={[styles.metaLabel, { color: c.textMuted }]}>
+                    TARGET ENTRY
                   </Text>
-                )}
-            </View>
+                  <Ionicons name="create-outline" size={13} color={c.accent} />
+                </View>
+                <Text style={[styles.metaVal, { color: c.accent }]}>
+                  {formatCurrency(trade.buyPrice)}
+                </Text>
+                <Text style={[styles.metaSub, { color: c.accent }]}>
+                  Tap to edit target
+                </Text>
+              </Pressable>
+            ) : (
+              <View style={styles.gridItem}>
+                <Text style={[styles.metaLabel, { color: c.textMuted }]}>
+                  BUY PRICE
+                </Text>
+                <Text style={[styles.metaVal, { color: c.text }]}>
+                  {formatCurrency(trade.buyPrice)}
+                </Text>
+                {trade.marketPriceAtBuy !== null &&
+                  Math.abs(trade.marketPriceAtBuy - trade.buyPrice) >= 0.01 && (
+                    <Text style={[styles.metaSub, { color: c.textSecondary }]}>
+                      Market: {formatCurrency(trade.marketPriceAtBuy)}
+                    </Text>
+                  )}
+              </View>
+            )}
 
             <View style={styles.gridItem}>
               <Text style={[styles.metaLabel, { color: c.textMuted }]}>
@@ -1518,6 +1566,17 @@ export default function TradeDetailScreen() {
                   </Text>
                 </Pressable>
               )}
+
+              <Pressable
+                onPress={openEditModal}
+                style={[
+                  styles.watchDirChip,
+                  { backgroundColor: c.accentSoft, borderColor: c.accent },
+                ]}>
+                <Text style={[styles.watchDirText, { color: c.accent }]}>
+                  Edit price
+                </Text>
+              </Pressable>
             </View>
           )}
 
@@ -2391,40 +2450,15 @@ export default function TradeDetailScreen() {
                 { backgroundColor: c.surface, borderColor: c.border },
               ]}>
               <Text style={[styles.modalTitle, { color: c.text }]}>
-                Edit {trade.symbol} Receipt & Plan
+                {isWatching
+                  ? `Edit ${trade.symbol} Watchlist Plan`
+                  : `Edit ${trade.symbol} Receipt & Plan`}
               </Text>
 
-              <View style={styles.syncLabelRow}>
-                <Text style={[styles.fieldLabel, { color: c.textSecondary }]}>
-                  Buy Date & Time
-                </Text>
-                <Pressable
-                  onPress={() => void handleSyncEditPriceToTime(draftBuyAt)}
-                  disabled={syncingEditPrice}
-                  style={[styles.syncPill, { backgroundColor: c.accentSoft }]}>
-                  {syncingEditPrice ? (
-                    <ActivityIndicator size="small" color={c.accent} />
-                  ) : (
-                    <>
-                      <Ionicons name="refresh" size={12} color={c.accent} />
-                      <Text style={[styles.syncPillText, { color: c.accent }]}>
-                        Sync price to time
-                      </Text>
-                    </>
-                  )}
-                </Pressable>
-              </View>
-              <DateTimeField
-                valueMs={draftBuyAt}
-                onChange={(ms) => setDraftBuyAt(Math.min(ms, Date.now()))}
-                includeTime
-                maximumDate={new Date()}
-              />
-
-              <View style={styles.twoColModalRow}>
-                <View style={{ flex: 1, minWidth: 0 }}>
-                  <Text style={[styles.fieldLabel, { color: c.textSecondary, marginTop: 10 }]}>
-                    Buy Price (USD) *
+              {isWatching ? (
+                <>
+                  <Text style={[styles.fieldLabel, { color: c.textSecondary }]}>
+                    Target Entry Price (USD) *
                   </Text>
                   <TextInput
                     value={draftBuyPrice}
@@ -2432,38 +2466,204 @@ export default function TradeDetailScreen() {
                     keyboardType="decimal-pad"
                     placeholder="0.00"
                     placeholderTextColor={c.textMuted}
+                    accessibilityLabel="Target Entry Price in USD"
                     style={[
                       styles.modalInput,
                       {
                         backgroundColor: c.surfaceAlt,
-                        borderColor: c.border,
+                        borderColor: c.accent,
                         color: c.text,
                       },
                     ]}
                   />
-                </View>
 
-                <View style={{ flex: 1, minWidth: 0 }}>
-                  <Text style={[styles.fieldLabel, { color: c.textSecondary, marginTop: 10 }]}>
-                    Shares (optional)
-                  </Text>
-                  <TextInput
-                    value={draftShares}
-                    onChangeText={handleDraftSharesChange}
-                    keyboardType="decimal-pad"
-                    placeholder="Blank"
-                    placeholderTextColor={c.textMuted}
-                    style={[
-                      styles.modalInput,
-                      {
-                        backgroundColor: c.surfaceAlt,
-                        borderColor: c.border,
-                        color: c.text,
-                      },
-                    ]}
+                  {activeQuote && (
+                    <View style={[styles.watchAlertControls, { marginTop: 8 }]}>
+                      {(
+                        [
+                          { label: '-10%', mult: 0.9 },
+                          { label: '-5%', mult: 0.95 },
+                          {
+                            label: `Live ${formatCurrency(activeQuote.price)}`,
+                            mult: 1,
+                          },
+                          { label: '+5%', mult: 1.05 },
+                        ] as const
+                      ).map((opt) => {
+                        const target = roundPrice(activeQuote.price * opt.mult);
+                        return (
+                          <Pressable
+                            key={opt.label}
+                            onPress={() => {
+                              setDraftWatchDirManual(false);
+                              handleDraftBuyPriceChange(target.toFixed(2));
+                            }}
+                            style={[
+                              styles.watchDirChip,
+                              {
+                                backgroundColor: c.surfaceAlt,
+                                borderColor: c.border,
+                              },
+                            ]}>
+                            <Text
+                              style={[
+                                styles.watchDirText,
+                                { color: c.textSecondary },
+                              ]}>
+                              {opt.label}
+                            </Text>
+                          </Pressable>
+                        );
+                      })}
+                    </View>
+                  )}
+
+                  {trade.reminderEnabled && (
+                    <>
+                      <Text
+                        style={[
+                          styles.fieldLabel,
+                          { color: c.textSecondary, marginTop: 10 },
+                        ]}>
+                        Phone Alert Condition
+                      </Text>
+                      <View style={styles.watchAlertControls}>
+                        {(
+                          [
+                            [
+                              'at_or_below',
+                              `Drops ≤ ${
+                                Number.isFinite(draftBpNum) && draftBpNum > 0
+                                  ? formatCurrency(draftBpNum)
+                                  : '$Target'
+                              }`,
+                            ],
+                            [
+                              'at_or_above',
+                              `Rises ≥ ${
+                                Number.isFinite(draftBpNum) && draftBpNum > 0
+                                  ? formatCurrency(draftBpNum)
+                                  : '$Target'
+                              }`,
+                            ],
+                          ] as [PriceAlertDirection, string][]
+                        ).map(([dir, label]) => {
+                          const active = draftWatchDirection === dir;
+                          return (
+                            <Pressable
+                              key={dir}
+                              onPress={() => {
+                                setDraftWatchDirection(dir);
+                                setDraftWatchDirManual(true);
+                              }}
+                              style={[
+                                styles.watchDirChip,
+                                {
+                                  backgroundColor: active
+                                    ? c.accent
+                                    : c.surfaceAlt,
+                                  borderColor: active ? c.accent : c.border,
+                                },
+                              ]}>
+                              <Text
+                                style={[
+                                  styles.watchDirText,
+                                  {
+                                    color: active
+                                      ? c.accentText
+                                      : c.textSecondary,
+                                  },
+                                ]}>
+                                {label}
+                              </Text>
+                            </Pressable>
+                          );
+                        })}
+                      </View>
+                      <Text
+                        style={[
+                          styles.syncHintText,
+                          { color: c.textSecondary },
+                        ]}>
+                        Saving automatically updates and re-arms your phone price alert.
+                      </Text>
+                    </>
+                  )}
+                </>
+              ) : (
+                <>
+                  <View style={styles.syncLabelRow}>
+                    <Text style={[styles.fieldLabel, { color: c.textSecondary }]}>
+                      Buy Date & Time
+                    </Text>
+                    <Pressable
+                      onPress={() => void handleSyncEditPriceToTime(draftBuyAt)}
+                      disabled={syncingEditPrice}
+                      style={[styles.syncPill, { backgroundColor: c.accentSoft }]}>
+                      {syncingEditPrice ? (
+                        <ActivityIndicator size="small" color={c.accent} />
+                      ) : (
+                        <>
+                          <Ionicons name="refresh" size={12} color={c.accent} />
+                          <Text style={[styles.syncPillText, { color: c.accent }]}>
+                            Sync price to time
+                          </Text>
+                        </>
+                      )}
+                    </Pressable>
+                  </View>
+                  <DateTimeField
+                    valueMs={draftBuyAt}
+                    onChange={(ms) => setDraftBuyAt(Math.min(ms, Date.now()))}
+                    includeTime
+                    maximumDate={new Date()}
                   />
-                </View>
-              </View>
+
+                  <View style={styles.twoColModalRow}>
+                    <View style={{ flex: 1, minWidth: 0 }}>
+                      <Text style={[styles.fieldLabel, { color: c.textSecondary, marginTop: 10 }]}>
+                        Buy Price (USD) *
+                      </Text>
+                      <TextInput
+                        value={draftBuyPrice}
+                        onChangeText={handleDraftBuyPriceChange}
+                        keyboardType="decimal-pad"
+                        placeholder="0.00"
+                        placeholderTextColor={c.textMuted}
+                        style={[
+                          styles.modalInput,
+                          {
+                            backgroundColor: c.surfaceAlt,
+                            borderColor: c.border,
+                            color: c.text,
+                          },
+                        ]}
+                      />
+                    </View>
+
+                    <View style={{ flex: 1, minWidth: 0 }}>
+                      <Text style={[styles.fieldLabel, { color: c.textSecondary, marginTop: 10 }]}>
+                        Shares (optional)
+                      </Text>
+                      <TextInput
+                        value={draftShares}
+                        onChangeText={handleDraftSharesChange}
+                        keyboardType="decimal-pad"
+                        placeholder="Blank"
+                        placeholderTextColor={c.textMuted}
+                        style={[
+                          styles.modalInput,
+                          {
+                            backgroundColor: c.surfaceAlt,
+                            borderColor: c.border,
+                            color: c.text,
+                          },
+                        ]}
+                      />
+                    </View>
+                  </View>
+                </>
+              )}
 
               {!isWatching && (
                 <>
@@ -2575,7 +2775,7 @@ export default function TradeDetailScreen() {
               )}
 
               <Text style={[styles.fieldLabel, { color: c.textSecondary, marginTop: 10 }]}>
-                Why I Bought
+                {isWatching ? "Why I'm Watching" : 'Why I Bought'}
               </Text>
               <TextInput
                 value={draftReason}
@@ -2812,6 +3012,11 @@ const styles = StyleSheet.create({
   gridItem: {
     width: '47%',
     gap: 2,
+  },
+  inlineEditHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
   },
   metaLabel: {
     fontSize: 10,

@@ -369,6 +369,7 @@ export function TradesProvider({ children }: { children: React.ReactNode }) {
         const nextTrades = tradesRef.current.map((t) =>
           t.id === id ? updated : t
         );
+        tradesRef.current = nextTrades;
         setTrades(nextTrades);
         if (updated.status === 'watching') {
           if (updated.reminderEnabled) {
