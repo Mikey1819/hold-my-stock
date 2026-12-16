@@ -33,6 +33,7 @@ import {
   saveMarketIntelCache,
 } from '@/db/marketCacheRepo';
 import { addTradeNote, deleteTradeNote, listTradeNotes } from '@/db/tradesRepo';
+import { getCardElevation } from '@/constants/theme';
 import { usePalette } from '@/hooks/use-palette';
 import { useSettings } from '@/hooks/use-settings';
 import { useTrades } from '@/hooks/use-trades';
@@ -89,7 +90,8 @@ const QUICK_CHECKIN_PROMPTS = [
 export default function TradeDetailScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const c = usePalette();
-  const { settings, fontScale } = useSettings();
+  const { settings, fontScale, resolvedScheme } = useSettings();
+  const cardElev = getCardElevation(resolvedScheme);
   const router = useRouter();
   const {
     trades,
@@ -1018,9 +1020,45 @@ export default function TradeDetailScreen() {
         <View
           style={[
             styles.card,
+            cardElev,
             { backgroundColor: c.surface, borderColor: c.border },
           ]}>
           <View style={styles.heroTop}>
+            <View
+              style={[
+                styles.heroAvatar,
+                {
+                  backgroundColor: isWatching
+                    ? watchTargetHit
+                      ? c.profitBg
+                      : c.accentSoft
+                    : pnl
+                      ? isUp
+                        ? c.profitBg
+                        : c.lossBg
+                      : c.surfaceAlt,
+                },
+              ]}>
+              <Text
+                numberOfLines={1}
+                adjustsFontSizeToFit
+                style={[
+                  styles.heroAvatarText,
+                  {
+                    color: isWatching
+                      ? watchTargetHit
+                        ? c.profit
+                        : c.accent
+                      : pnl
+                        ? isUp
+                          ? c.profit
+                          : c.loss
+                        : c.textSecondary,
+                  },
+                ]}>
+                {trade.symbol.slice(0, 4)}
+              </Text>
+            </View>
             <View style={{ flex: 1 }}>
               <Text style={[styles.symbol, { color: c.text }]}>
                 {trade.symbol}
@@ -1412,6 +1450,7 @@ export default function TradeDetailScreen() {
         <View
           style={[
             styles.card,
+            cardElev,
             { backgroundColor: c.surface, borderColor: c.border },
           ]}>
           <View style={styles.cardHeader}>
@@ -1754,6 +1793,7 @@ export default function TradeDetailScreen() {
         <View
           style={[
             styles.card,
+            cardElev,
             { backgroundColor: c.surface, borderColor: c.border },
           ]}>
           <Text style={[styles.sectionLabel, { color: c.accent }]}>
@@ -2922,20 +2962,35 @@ const styles = StyleSheet.create({
     gap: 14,
   },
   card: {
-    borderRadius: 16,
+    borderRadius: 18,
     borderWidth: 1,
-    padding: 15,
+    padding: 16,
     gap: 11,
   },
   heroTop: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'flex-start',
-    gap: 12,
+    gap: 11,
+  },
+  heroAvatar: {
+    width: 44,
+    height: 44,
+    borderRadius: 13,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 4,
+    marginTop: 2,
+  },
+  heroAvatarText: {
+    fontSize: 12,
+    fontWeight: '900',
+    letterSpacing: 0.3,
   },
   symbol: {
-    fontSize: 26,
+    fontSize: 25,
     fontWeight: '900',
+    letterSpacing: -0.3,
   },
   company: {
     fontSize: 14,

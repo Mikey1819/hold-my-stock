@@ -18,7 +18,7 @@ import * as WebBrowser from 'expo-web-browser';
 import { Ionicons } from '@expo/vector-icons';
 
 import { AppSwitch } from '@/components/AppSwitch';
-import { ACCENT_SWATCHES } from '@/constants/theme';
+import { ACCENT_SWATCHES, getCardElevation } from '@/constants/theme';
 import { DB_NAME, getSchemaVersion } from '@/db/client';
 import { loadEventAlerts } from '@/db/eventAlertsRepo';
 import { clearMarketCache } from '@/db/marketCacheRepo';
@@ -95,6 +95,7 @@ export default function SettingsScreen() {
     refreshAll,
   } = useTrades();
   const versionInfo = getAppVersionInfo();
+  const cardElev = getCardElevation(resolvedScheme);
 
   const [schemaVersion, setSchemaVersion] = useState<number>(versionInfo.schemaVersion);
   const [safeCopyTime, setSafeCopyTime] = useState<number | null>(
@@ -453,6 +454,7 @@ export default function SettingsScreen() {
       <View
         style={[
           styles.card,
+          cardElev,
           { backgroundColor: c.surface, borderColor: c.border },
         ]}>
         <View style={styles.rowHeader}>
@@ -558,20 +560,26 @@ export default function SettingsScreen() {
                   accessibilityLabel={`${sw.label} accent`}>
                   <View
                     style={[
-                      styles.swatchCircle,
+                      styles.swatchRing,
                       {
-                        backgroundColor: swatchColor,
-                        borderColor: active ? c.text : 'transparent',
-                        borderWidth: active ? 2.5 : 0,
+                        borderColor: active ? swatchColor : 'transparent',
                       },
                     ]}>
-                    {active && (
-                      <Ionicons
-                        name="checkmark"
-                        size={16}
-                        color={sw[resolvedScheme].accentText}
-                      />
-                    )}
+                    <View
+                      style={[
+                        styles.swatchCircle,
+                        {
+                          backgroundColor: swatchColor,
+                        },
+                      ]}>
+                      {active && (
+                        <Ionicons
+                          name="checkmark"
+                          size={16}
+                          color={sw[resolvedScheme].accentText}
+                        />
+                      )}
+                    </View>
                   </View>
                   <Text
                     style={[
@@ -717,6 +725,7 @@ export default function SettingsScreen() {
       <View
         style={[
           styles.card,
+          cardElev,
           { backgroundColor: c.surface, borderColor: c.border },
         ]}>
         <View style={styles.rowHeader}>
@@ -1053,6 +1062,7 @@ export default function SettingsScreen() {
       <View
         style={[
           styles.card,
+          cardElev,
           { backgroundColor: c.surface, borderColor: c.border },
         ]}>
         <View style={styles.rowHeaderSpace}>
@@ -1287,6 +1297,7 @@ export default function SettingsScreen() {
       <View
         style={[
           styles.card,
+          cardElev,
           { backgroundColor: c.surface, borderColor: c.border },
         ]}>
         <View style={styles.rowHeaderSpace}>
@@ -1356,6 +1367,7 @@ export default function SettingsScreen() {
       <View
         style={[
           styles.card,
+          cardElev,
           { backgroundColor: c.surface, borderColor: c.border },
         ]}>
         <View style={styles.rowHeaderSpace}>
@@ -1430,6 +1442,7 @@ export default function SettingsScreen() {
       <View
         style={[
           styles.card,
+          cardElev,
           { backgroundColor: c.surface, borderColor: c.border },
         ]}>
         <View style={styles.rowHeader}>
@@ -1545,6 +1558,7 @@ export default function SettingsScreen() {
       <View
         style={[
           styles.card,
+          cardElev,
           { backgroundColor: c.surface, borderColor: c.border },
         ]}>
         <View style={styles.rowHeader}>
@@ -1670,6 +1684,7 @@ export default function SettingsScreen() {
       <View
         style={[
           styles.card,
+          cardElev,
           { backgroundColor: c.surface, borderColor: c.border },
         ]}>
         <Text style={[styles.sectionLabel, { color: c.accent }]}>
@@ -1777,7 +1792,7 @@ const styles = StyleSheet.create({
     gap: 14,
   },
   card: {
-    borderRadius: 16,
+    borderRadius: 18,
     borderWidth: 1,
     padding: 16,
     gap: 12,
@@ -1853,10 +1868,18 @@ const styles = StyleSheet.create({
     gap: 4,
     flex: 1,
   },
+  swatchRing: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    borderWidth: 2,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   swatchCircle: {
-    width: 34,
-    height: 34,
-    borderRadius: 17,
+    width: 32,
+    height: 32,
+    borderRadius: 16,
     alignItems: 'center',
     justifyContent: 'center',
   },

@@ -2,6 +2,7 @@ import React from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 
+import { getCardElevation } from '@/constants/theme';
 import { usePalette } from '@/hooks/use-palette';
 import { useSettings } from '@/hooks/use-settings';
 import type { StockEvent } from '@/types/trade';
@@ -15,7 +16,8 @@ interface EventCardProps {
 
 export function EventCard({ event, onPress, onRemind, reminded }: EventCardProps) {
   const c = usePalette();
-  const { fontScale } = useSettings();
+  const { fontScale, resolvedScheme } = useSettings();
+  const cardElev = getCardElevation(resolvedScheme);
 
   const badge =
     event.kind === 'earnings'
@@ -40,81 +42,84 @@ export function EventCard({ event, onPress, onRemind, reminded }: EventCardProps
           : `In ${daysAway}d`;
 
   const inner = (
-    <>
-      <View style={styles.topRow}>
-        <View style={[styles.badge, { backgroundColor: badge.bg }]}>
-          <Ionicons name={badge.icon} size={12} color={badge.color} />
-          <Text style={[styles.badgeText, { color: badge.color }]}>
-            {badge.label}
+    <View style={styles.cardRow}>
+      <View style={[styles.statusRail, { backgroundColor: badge.color }]} />
+      <View style={styles.cardBody}>
+        <View style={styles.topRow}>
+          <View style={[styles.badge, { backgroundColor: badge.bg }]}>
+            <Ionicons name={badge.icon} size={12} color={badge.color} />
+            <Text style={[styles.badgeText, { color: badge.color }]}>
+              {badge.label}
+            </Text>
+          </View>
+
+          <Text style={[styles.dateText, { color: c.textSecondary }]}>
+            {event.dateDisplay} · <Text style={{ color: c.text, fontWeight: '700' }}>{countdownText}</Text>
           </Text>
         </View>
 
-        <Text style={[styles.dateText, { color: c.textSecondary }]}>
-          {event.dateDisplay} · <Text style={{ color: c.text, fontWeight: '700' }}>{countdownText}</Text>
-        </Text>
-      </View>
-
-      <Text
-        style={[
-          styles.title,
-          { color: c.text, fontSize: Math.round(15 * fontScale) },
-        ]}>
-        {event.title}
-      </Text>
-
-      {event.subtitle ? (
         <Text
           style={[
-            styles.subtitle,
-            {
-              color: c.textSecondary,
-              fontSize: Math.round(13 * fontScale),
-              lineHeight: Math.round(18 * fontScale),
-            },
+            styles.title,
+            { color: c.text, fontSize: Math.round(15 * fontScale) },
           ]}>
-          {event.subtitle}
+          {event.title}
         </Text>
-      ) : null}
 
-      <View style={styles.bottomRow}>
-        {event.beforeEstimatedSell ? (
-          <View style={[styles.warnChip, { backgroundColor: c.warningBg }]}>
-            <Ionicons name="alert-circle-outline" size={13} color={c.warning} />
-            <Text style={[styles.warnText, { color: c.warning }]}>
-              Happens before your sell date
-            </Text>
-          </View>
-        ) : (
-          <View />
-        )}
-
-        {onRemind && event.kind !== 'estimated_sell' && (
-          <Pressable
-            onPress={onRemind}
-            hitSlop={6}
+        {event.subtitle ? (
+          <Text
             style={[
-              styles.remindBtn,
+              styles.subtitle,
               {
-                backgroundColor: reminded ? c.accentSoft : c.surfaceAlt,
-                borderColor: reminded ? c.accent : c.border,
+                color: c.textSecondary,
+                fontSize: Math.round(13 * fontScale),
+                lineHeight: Math.round(18 * fontScale),
               },
             ]}>
-            <Ionicons
-              name={reminded ? 'notifications' : 'notifications-outline'}
-              size={14}
-              color={reminded ? c.accent : c.textSecondary}
-            />
-            <Text
+            {event.subtitle}
+          </Text>
+        ) : null}
+
+        <View style={styles.bottomRow}>
+          {event.beforeEstimatedSell ? (
+            <View style={[styles.warnChip, { backgroundColor: c.warningBg }]}>
+              <Ionicons name="alert-circle-outline" size={13} color={c.warning} />
+              <Text style={[styles.warnText, { color: c.warning }]}>
+                Happens before your sell date
+              </Text>
+            </View>
+          ) : (
+            <View />
+          )}
+
+          {onRemind && event.kind !== 'estimated_sell' && (
+            <Pressable
+              onPress={onRemind}
+              hitSlop={6}
               style={[
-                styles.remindText,
-                { color: reminded ? c.accent : c.textSecondary },
+                styles.remindBtn,
+                {
+                  backgroundColor: reminded ? c.accentSoft : c.surfaceAlt,
+                  borderColor: reminded ? c.accent : c.border,
+                },
               ]}>
-              {reminded ? 'Alert Set' : 'Remind 1d Before'}
-            </Text>
-          </Pressable>
-        )}
+              <Ionicons
+                name={reminded ? 'notifications' : 'notifications-outline'}
+                size={14}
+                color={reminded ? c.accent : c.textSecondary}
+              />
+              <Text
+                style={[
+                  styles.remindText,
+                  { color: reminded ? c.accent : c.textSecondary },
+                ]}>
+                {reminded ? 'Alert Set' : 'Remind 1d Before'}
+              </Text>
+            </Pressable>
+          )}
+        </View>
       </View>
-    </>
+    </View>
   );
 
   if (!onPress) {
@@ -122,6 +127,7 @@ export function EventCard({ event, onPress, onRemind, reminded }: EventCardProps
       <View
         style={[
           styles.card,
+          cardElev,
           { backgroundColor: c.surface, borderColor: c.border },
         ]}>
         {inner}
@@ -134,6 +140,7 @@ export function EventCard({ event, onPress, onRemind, reminded }: EventCardProps
       onPress={onPress}
       style={({ pressed }) => [
         styles.card,
+        cardElev,
         {
           backgroundColor: c.surface,
           borderColor: c.border,
@@ -147,10 +154,23 @@ export function EventCard({ event, onPress, onRemind, reminded }: EventCardProps
 
 const styles = StyleSheet.create({
   card: {
-    borderRadius: 14,
+    borderRadius: 16,
     borderWidth: 1,
-    padding: 13,
     marginBottom: 10,
+  },
+  cardRow: {
+    flexDirection: 'row',
+  },
+  statusRail: {
+    width: 3,
+    borderRadius: 999,
+    marginVertical: 12,
+    marginLeft: 10,
+  },
+  cardBody: {
+    flex: 1,
+    padding: 14,
+    paddingLeft: 10,
     gap: 6,
   },
   topRow: {

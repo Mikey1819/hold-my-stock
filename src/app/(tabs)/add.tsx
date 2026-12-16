@@ -16,6 +16,7 @@ import { Ionicons } from '@expo/vector-icons';
 
 import { AppSwitch } from '@/components/AppSwitch';
 import { DateTimeField } from '@/components/DateTimeField';
+import { getCardElevation } from '@/constants/theme';
 import { usePalette } from '@/hooks/use-palette';
 import { useSettings } from '@/hooks/use-settings';
 import { useTrades } from '@/hooks/use-trades';
@@ -59,7 +60,8 @@ const KNOWN_TICKER_META: Record<string, StockSearchResult> = {
 
 export default function LogBuyScreen() {
   const c = usePalette();
-  const { settings } = useSettings();
+  const { settings, resolvedScheme } = useSettings();
+  const cardElev = getCardElevation(resolvedScheme);
   const router = useRouter();
   const params = useLocalSearchParams<{ mode?: string }>();
   const { addTrade } = useTrades();
@@ -670,6 +672,7 @@ export default function LogBuyScreen() {
         <View
           style={[
             styles.sectionCard,
+            cardElev,
             { backgroundColor: c.surface, borderColor: c.border },
           ]}>
           <Text style={[styles.stepLabel, { color: c.accent }]}>
@@ -811,6 +814,7 @@ export default function LogBuyScreen() {
         <View
           style={[
             styles.sectionCard,
+            cardElev,
             { backgroundColor: c.surface, borderColor: c.border },
           ]}>
           <View style={styles.sectionHeaderRow}>
@@ -1154,6 +1158,7 @@ export default function LogBuyScreen() {
         <View
           style={[
             styles.sectionCard,
+            cardElev,
             { backgroundColor: c.surface, borderColor: c.border },
           ]}>
           <Text style={[styles.stepLabel, { color: c.accent }]}>
@@ -1210,6 +1215,7 @@ export default function LogBuyScreen() {
         <View
           style={[
             styles.sectionCard,
+            cardElev,
             { backgroundColor: c.surface, borderColor: c.border },
           ]}>
           <Text style={[styles.stepLabel, { color: c.accent }]}>
@@ -1420,9 +1426,9 @@ const styles = StyleSheet.create({
     gap: 14,
   },
   sectionCard: {
-    borderRadius: 16,
+    borderRadius: 18,
     borderWidth: 1,
-    padding: 15,
+    padding: 16,
     gap: 11,
   },
   stepLabel: {

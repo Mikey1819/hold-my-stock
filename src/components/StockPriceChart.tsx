@@ -17,6 +17,7 @@ import Svg, {
   Stop,
 } from 'react-native-svg';
 
+import { getCardElevation } from '@/constants/theme';
 import { usePalette } from '@/hooks/use-palette';
 import { useSettings } from '@/hooks/use-settings';
 import { fetchPriceHistory } from '@/services/marketData';
@@ -42,7 +43,8 @@ const CHART_HEIGHT = 172;
 
 export function StockPriceChart({ trade, refreshNonce = 0 }: StockPriceChartProps) {
   const c = usePalette();
-  const { settings } = useSettings();
+  const { settings, resolvedScheme } = useSettings();
+  const cardElev = getCardElevation(resolvedScheme);
   const [range, setRange] = useState<ChartRange>(() =>
     resolveInitialChartRange(settings.defaultChartRange, trade.buyAt)
   );
@@ -153,6 +155,7 @@ export function StockPriceChart({ trade, refreshNonce = 0 }: StockPriceChartProp
     <View
       style={[
         styles.card,
+        cardElev,
         { backgroundColor: c.surface, borderColor: c.border },
       ]}>
       {/* Header + Range Selector */}
@@ -204,7 +207,11 @@ export function StockPriceChart({ trade, refreshNonce = 0 }: StockPriceChartProp
           ) : null}
         </View>
 
-        <View style={styles.rangeRow}>
+        <View
+          style={[
+            styles.rangeRow,
+            { backgroundColor: c.surfaceAlt, borderColor: c.border },
+          ]}>
           {CHART_RANGES.map((r) => {
             const active = range === r.id;
             return (
@@ -214,8 +221,7 @@ export function StockPriceChart({ trade, refreshNonce = 0 }: StockPriceChartProp
                 style={[
                   styles.rangeBtn,
                   {
-                    backgroundColor: active ? c.accent : c.surfaceAlt,
-                    borderColor: active ? c.accent : c.border,
+                    backgroundColor: active ? c.accent : 'transparent',
                   },
                 ]}>
                 <Text
@@ -269,8 +275,9 @@ export function StockPriceChart({ trade, refreshNonce = 0 }: StockPriceChartProp
               <Svg width={chartWidth} height={CHART_HEIGHT}>
                 <Defs>
                   <LinearGradient id="priceAreaGrad" x1="0" y1="0" x2="0" y2="1">
-                    <Stop offset="0" stopColor={lineColor} stopOpacity="0.28" />
-                    <Stop offset="1" stopColor={lineColor} stopOpacity="0.02" />
+                    <Stop offset="0" stopColor={lineColor} stopOpacity="0.24" />
+                    <Stop offset="0.85" stopColor={lineColor} stopOpacity="0.03" />
+                    <Stop offset="1" stopColor={lineColor} stopOpacity="0" />
                   </LinearGradient>
                 </Defs>
 
@@ -320,7 +327,7 @@ export function StockPriceChart({ trade, refreshNonce = 0 }: StockPriceChartProp
                   d={geom.linePath}
                   fill="none"
                   stroke={lineColor}
-                  strokeWidth={2.2}
+                  strokeWidth={2.4}
                   strokeLinecap="round"
                   strokeLinejoin="round"
                 />
@@ -389,12 +396,21 @@ export function StockPriceChart({ trade, refreshNonce = 0 }: StockPriceChartProp
                   </>
                 )}
 
-                {/* Latest market price dot */}
+                {/* Latest market price glowing dot */}
                 <Circle
                   cx={geom.lastPoint.x}
                   cy={geom.lastPoint.y}
-                  r={3.5}
+                  r={7.5}
                   fill={lineColor}
+                  opacity={0.22}
+                />
+                <Circle
+                  cx={geom.lastPoint.x}
+                  cy={geom.lastPoint.y}
+                  r={3.8}
+                  fill={lineColor}
+                  stroke={c.surface}
+                  strokeWidth={1.5}
                 />
               </Svg>
             </View>
@@ -456,10 +472,10 @@ export function StockPriceChart({ trade, refreshNonce = 0 }: StockPriceChartProp
 
 const styles = StyleSheet.create({
   card: {
-    borderRadius: 16,
+    borderRadius: 18,
     borderWidth: 1,
-    padding: 15,
-    gap: 10,
+    padding: 16,
+    gap: 11,
   },
   headerRow: {
     flexDirection: 'row',
@@ -491,13 +507,15 @@ const styles = StyleSheet.create({
   },
   rangeRow: {
     flexDirection: 'row',
-    gap: 5,
+    gap: 2,
+    padding: 3,
+    borderRadius: 10,
+    borderWidth: StyleSheet.hairlineWidth,
   },
   rangeBtn: {
     paddingHorizontal: 9,
     paddingVertical: 5,
-    borderRadius: 8,
-    borderWidth: 1,
+    borderRadius: 7,
   },
   rangeText: {
     fontSize: 11,

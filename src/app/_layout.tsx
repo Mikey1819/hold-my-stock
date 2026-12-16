@@ -62,9 +62,12 @@ function AppShell() {
         <StatusBar style={isDark ? 'light' : 'dark'} />
         <Stack
           screenOptions={{
-            headerStyle: { backgroundColor: colors.surface },
+            headerStyle: {
+              backgroundColor: colors.surface,
+            },
             headerTintColor: colors.text,
             headerShadowVisible: false,
+            headerTitleStyle: { fontWeight: '800', fontSize: 17 },
             contentStyle: { backgroundColor: colors.bg },
           }}>
           <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
@@ -99,12 +102,19 @@ function AppShell() {
       <View
         style={[
           styles.webOuter,
-          { backgroundColor: isDark ? '#060A0E' : '#DCE3EC' },
+          { backgroundColor: isDark ? '#040609' : '#E3E8F0' },
         ]}>
         <View
           style={[
             styles.webPhoneFrame,
-            { backgroundColor: colors.bg, borderColor: colors.border },
+            {
+              backgroundColor: colors.bg,
+              borderColor: colors.border,
+              shadowColor: '#000000',
+              shadowOpacity: isDark ? 0.55 : 0.14,
+              shadowRadius: 28,
+              shadowOffset: { width: 0, height: 10 },
+            },
           ]}>
           {inner}
         </View>

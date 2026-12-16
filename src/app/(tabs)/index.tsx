@@ -14,6 +14,7 @@ import { useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 
 import { TradeCard } from '@/components/TradeCard';
+import { getCardElevation } from '@/constants/theme';
 import { loadMarketIntelCache } from '@/db/marketCacheRepo';
 import { usePalette } from '@/hooks/use-palette';
 import { useSettings } from '@/hooks/use-settings';
@@ -35,7 +36,7 @@ const ALLOCATION_PALETTE = [
   '#2DD4BF',
   '#60A5FA',
   '#A78BFA',
-  '#FBBF24',
+  '#F5B942',
   '#FB7185',
   '#34D399',
 ] as const;
@@ -51,7 +52,8 @@ const SORT_LABELS: Record<SortMode, string> = {
 
 export default function HoldingsScreen() {
   const c = usePalette();
-  const { settings } = useSettings();
+  const { settings, resolvedScheme } = useSettings();
+  const cardElev = getCardElevation(resolvedScheme);
   const router = useRouter();
   const {
     trades,
@@ -355,7 +357,7 @@ export default function HoldingsScreen() {
                 }
                 style={[
                   styles.catalystBanner,
-                  { backgroundColor: c.profitBg, borderColor: c.profit },
+                  { backgroundColor: c.profitBg, borderColor: `${c.profit}44` },
                 ]}>
                 <Ionicons name="notifications" size={16} color={c.profit} />
                 <Text
@@ -459,15 +461,25 @@ export default function HoldingsScreen() {
                   <View
                     style={[
                       styles.summaryCard,
-                      { backgroundColor: c.surface, borderColor: c.border },
+                      cardElev,
+                      {
+                        backgroundColor: c.surface,
+                        borderColor: c.border,
+                      },
                     ]}>
-                    <Text style={[styles.summaryLabel, { color: c.textSecondary }]}>
+                    <View
+                      style={[
+                        styles.summaryAccentBar,
+                        { backgroundColor: c.accent },
+                      ]}
+                    />
+                    <Text style={[styles.summaryLabel, { color: c.textMuted }]}>
                       OPEN POSITIONS
                     </Text>
                     <Text style={[styles.summaryValue, { color: c.text }]}>
                       {openTrades.length}
                     </Text>
-                    <Text style={[styles.summarySub, { color: c.textMuted }]}>
+                    <Text style={[styles.summarySub, { color: c.textSecondary }]}>
                       {summary.dueSoon > 0
                         ? `${summary.dueSoon} due within ${settings.dueSoonWindowDays}d`
                         : 'All within horizon'}
@@ -477,8 +489,25 @@ export default function HoldingsScreen() {
                   <View
                     style={[
                       styles.summaryCard,
-                      { backgroundColor: c.surface, borderColor: c.border },
+                      cardElev,
+                      {
+                        backgroundColor: c.surface,
+                        borderColor: c.border,
+                      },
                     ]}>
+                    <View
+                      style={[
+                        styles.summaryAccentBar,
+                        {
+                          backgroundColor:
+                            summary.totalPctPnl !== null
+                              ? summary.totalPctPnl >= 0
+                                ? c.profit
+                                : c.loss
+                              : c.border,
+                        },
+                      ]}
+                    />
                     <View style={styles.summaryTopRow}>
                       <Text style={[styles.summaryLabel, { color: c.textSecondary }]}>
                         {summary.hasWeightedCost
@@ -538,7 +567,7 @@ export default function HoldingsScreen() {
                           ? c.warningBg
                           : c.surface,
                         borderColor: nextCatalyst.event.beforeEstimatedSell
-                          ? c.warning
+                          ? `${c.warning}44`
                           : c.border,
                       },
                     ]}>
@@ -591,6 +620,7 @@ export default function HoldingsScreen() {
                   <View
                     style={[
                       styles.allocCard,
+                      cardElev,
                       { backgroundColor: c.surface, borderColor: c.border },
                     ]}>
                     <View style={styles.allocHeader}>
@@ -929,10 +959,16 @@ const styles = StyleSheet.create({
   },
   summaryCard: {
     flex: 1,
-    borderRadius: 14,
+    borderRadius: 18,
     borderWidth: 1,
-    padding: 13,
+    padding: 14,
     gap: 4,
+  },
+  summaryAccentBar: {
+    width: 28,
+    height: 3.5,
+    borderRadius: 999,
+    marginBottom: 4,
   },
   summaryTopRow: {
     flexDirection: 'row',
@@ -945,9 +981,10 @@ const styles = StyleSheet.create({
     letterSpacing: 0.7,
   },
   summaryValue: {
-    fontSize: 22,
-    fontWeight: '800',
+    fontSize: 23,
+    fontWeight: '900',
     fontVariant: ['tabular-nums'],
+    letterSpacing: -0.3,
   },
   summarySub: {
     fontSize: 12,
@@ -956,11 +993,11 @@ const styles = StyleSheet.create({
   catalystBanner: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 7,
-    paddingHorizontal: 11,
-    paddingVertical: 9,
-    borderRadius: 11,
-    borderWidth: 1,
+    gap: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    borderRadius: 13,
+    borderWidth: StyleSheet.hairlineWidth,
   },
   catalystText: {
     flex: 1,
@@ -968,10 +1005,10 @@ const styles = StyleSheet.create({
     fontWeight: '700',
   },
   allocCard: {
-    borderRadius: 14,
+    borderRadius: 18,
     borderWidth: 1,
-    padding: 12,
-    gap: 9,
+    padding: 14,
+    gap: 10,
   },
   allocHeader: {
     flexDirection: 'row',
@@ -985,7 +1022,7 @@ const styles = StyleSheet.create({
     fontVariant: ['tabular-nums'],
   },
   allocTrack: {
-    height: 8,
+    height: 9,
     borderRadius: 999,
     flexDirection: 'row',
     overflow: 'hidden',

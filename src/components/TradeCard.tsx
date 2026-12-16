@@ -2,6 +2,7 @@ import React from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 
+import { getCardElevation } from '@/constants/theme';
 import { usePalette } from '@/hooks/use-palette';
 import { useSettings } from '@/hooks/use-settings';
 import type { QuoteSnapshot, Trade } from '@/types/trade';
@@ -36,7 +37,8 @@ interface TradeCardProps {
 
 export function TradeCard({ trade, quote, alertState, onPress }: TradeCardProps) {
   const c = usePalette();
-  const { settings, fontScale } = useSettings();
+  const { settings, fontScale, resolvedScheme } = useSettings();
+  const cardElev = getCardElevation(resolvedScheme);
   const hideAmounts = settings.hideAmounts;
   const isClosed = trade.status === 'closed';
   const isWatching = trade.status === 'watching';
@@ -85,6 +87,27 @@ export function TradeCard({ trade, quote, alertState, onPress }: TradeCardProps)
   const isUp = pnl !== null ? pnl.changePercent >= 0 : true;
   const pnlColor = isUp ? c.profit : c.loss;
   const pnlBg = isUp ? c.profitBg : c.lossBg;
+  const railColor = isWatching
+    ? inBuyZone
+      ? c.profit
+      : c.accent
+    : pnl !== null
+      ? pnlColor
+      : c.border;
+  const badgeBg = isWatching
+    ? inBuyZone
+      ? c.profitBg
+      : c.accentSoft
+    : pnl !== null
+      ? pnlBg
+      : c.surfaceAlt;
+  const badgeFg = isWatching
+    ? inBuyZone
+      ? c.profit
+      : c.accent
+    : pnl !== null
+      ? pnlColor
+      : c.textSecondary;
 
   const countdown =
     !isClosed && !isWatching
@@ -115,14 +138,28 @@ export function TradeCard({ trade, quote, alertState, onPress }: TradeCardProps)
       onPress={onPress}
       style={({ pressed }) => [
         styles.card,
+        cardElev,
         {
           backgroundColor: c.surface,
           borderColor: c.border,
-          opacity: pressed ? 0.88 : 1,
+          opacity: pressed ? 0.9 : 1,
+          transform: pressed ? [{ scale: 0.992 }] : undefined,
         },
       ]}>
+      {/* Left semantic status rail */}
+      <View style={[styles.statusRail, { backgroundColor: railColor }]} />
+
+      <View style={styles.cardBody}>
       {/* Top Row: Ticker + Live/Exit Price & P/L */}
       <View style={styles.topRow}>
+        <View style={[styles.tickerAvatar, { backgroundColor: badgeBg }]}>
+          <Text
+            numberOfLines={1}
+            adjustsFontSizeToFit
+            style={[styles.tickerAvatarText, { color: badgeFg }]}>
+            {trade.symbol.slice(0, 4)}
+          </Text>
+        </View>
         <View style={styles.tickerWrap}>
           <View style={styles.tickerLine}>
             <Text style={[styles.symbol, { color: c.text }]}>{trade.symbol}</Text>
@@ -289,15 +326,20 @@ export function TradeCard({ trade, quote, alertState, onPress }: TradeCardProps)
         ) : null)}
 
       {/* Why I Bought Box */}
-      <View style={[styles.reasonBox, { backgroundColor: c.surfaceAlt }]}>
+      <View
+        style={[
+          styles.reasonBox,
+          { backgroundColor: c.surfaceAlt, borderColor: c.border },
+        ]}>
         <Text
           style={[
             styles.reasonLabel,
             {
-              color:
-                !isWatching && isMoomooPlaceholderReason(trade.buyReason)
+              color: isWatching
+                ? c.accent
+                : isMoomooPlaceholderReason(trade.buyReason)
                   ? c.warning
-                  : c.accent,
+                  : c.textMuted,
             },
           ]}>
           {isWatching
@@ -528,23 +570,49 @@ export function TradeCard({ trade, quote, alertState, onPress }: TradeCardProps)
           </View>
         )}
       </View>
+      </View>
     </Pressable>
   );
 }
 
 const styles = StyleSheet.create({
   card: {
-    borderRadius: 16,
+    flexDirection: 'row',
+    borderRadius: 18,
     borderWidth: 1,
+    marginBottom: 13,
+  },
+  statusRail: {
+    width: 3.5,
+    borderRadius: 999,
+    marginVertical: 14,
+    marginLeft: 10,
+  },
+  cardBody: {
+    flex: 1,
     padding: 15,
-    marginBottom: 12,
+    paddingLeft: 10,
     gap: 10,
   },
   topRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'flex-start',
-    gap: 12,
+    gap: 10,
+  },
+  tickerAvatar: {
+    width: 38,
+    height: 38,
+    borderRadius: 11,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 3,
+    marginTop: 1,
+  },
+  tickerAvatarText: {
+    fontSize: 11,
+    fontWeight: '900',
+    letterSpacing: 0.2,
   },
   tickerWrap: {
     flex: 1,
@@ -625,8 +693,9 @@ const styles = StyleSheet.create({
     marginTop: 1,
   },
   reasonBox: {
-    borderRadius: 10,
-    padding: 10,
+    borderRadius: 12,
+    borderWidth: StyleSheet.hairlineWidth,
+    padding: 11,
     gap: 4,
   },
   reasonLabel: {

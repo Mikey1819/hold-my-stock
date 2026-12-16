@@ -13,6 +13,7 @@ import { useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 
 import { TradeCard } from '@/components/TradeCard';
+import { getCardElevation } from '@/constants/theme';
 import { usePalette } from '@/hooks/use-palette';
 import { useSettings } from '@/hooks/use-settings';
 import { useTrades } from '@/hooks/use-trades';
@@ -32,7 +33,8 @@ const SORT_LABELS: Record<HistorySort, string> = {
 
 export default function HistoryScreen() {
   const c = usePalette();
-  const { settings } = useSettings();
+  const { settings, resolvedScheme } = useSettings();
+  const cardElev = getCardElevation(resolvedScheme);
   const router = useRouter();
   const { closedTrades, seedSampleClosedTrades } = useTrades();
 
@@ -165,6 +167,7 @@ export default function HistoryScreen() {
                 <View
                   style={[
                     styles.statBox,
+                    cardElev,
                     { backgroundColor: c.surface, borderColor: c.border },
                   ]}>
                   <Text style={[styles.statLabel, { color: c.textSecondary }]}>
@@ -181,6 +184,7 @@ export default function HistoryScreen() {
                 <View
                   style={[
                     styles.statBox,
+                    cardElev,
                     { backgroundColor: c.surface, borderColor: c.border },
                   ]}>
                   <Text style={[styles.statLabel, { color: c.textSecondary }]}>
@@ -488,9 +492,9 @@ const styles = StyleSheet.create({
   },
   statBox: {
     flex: 1,
-    borderRadius: 14,
+    borderRadius: 18,
     borderWidth: 1,
-    padding: 13,
+    padding: 15,
     gap: 4,
   },
   statLabel: {
@@ -507,9 +511,9 @@ const styles = StyleSheet.create({
     fontSize: 12,
   },
   analyticsCard: {
-    borderRadius: 16,
+    borderRadius: 18,
     borderWidth: 1,
-    padding: 14,
+    padding: 15,
     gap: 9,
   },
   cardTitleRow: {

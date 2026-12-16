@@ -11,87 +11,87 @@ export const ACCENT_SWATCHES: AccentSwatch[] = [
   {
     id: 'teal',
     label: 'Teal',
-    light: { accent: '#0F766E', accentSoft: '#CCFBF1', accentText: '#FFFFFF' },
-    dark: { accent: '#2DD4BF', accentSoft: '#134E4A', accentText: '#042F2E' },
+    light: { accent: '#0D7A72', accentSoft: '#E4F7F5', accentText: '#FFFFFF' },
+    dark: { accent: '#2DD4BF', accentSoft: '#103130', accentText: '#042524' },
   },
   {
     id: 'emerald',
     label: 'Emerald',
-    light: { accent: '#15803D', accentSoft: '#DCFCE7', accentText: '#FFFFFF' },
-    dark: { accent: '#34D399', accentSoft: '#064E3B', accentText: '#022C22' },
+    light: { accent: '#047857', accentSoft: '#E5F7EF', accentText: '#FFFFFF' },
+    dark: { accent: '#34D399', accentSoft: '#0B3025', accentText: '#03241A' },
   },
   {
     id: 'ocean',
     label: 'Ocean',
-    light: { accent: '#1D4ED8', accentSoft: '#DBEAFE', accentText: '#FFFFFF' },
-    dark: { accent: '#60A5FA', accentSoft: '#1E3A8A', accentText: '#0B1A3C' },
+    light: { accent: '#1D4ED8', accentSoft: '#E8F0FE', accentText: '#FFFFFF' },
+    dark: { accent: '#60A5FA', accentSoft: '#13284A', accentText: '#071733' },
   },
   {
     id: 'violet',
     label: 'Violet',
-    light: { accent: '#6D28D9', accentSoft: '#EDE9FE', accentText: '#FFFFFF' },
-    dark: { accent: '#A78BFA', accentSoft: '#4C1D95', accentText: '#1E0A3C' },
+    light: { accent: '#6D28D9', accentSoft: '#F0EAFF', accentText: '#FFFFFF' },
+    dark: { accent: '#A78BFA', accentSoft: '#25194A', accentText: '#140933' },
   },
   {
     id: 'amber',
-    label: 'Amber',
-    light: { accent: '#B45309', accentSoft: '#FEF3C7', accentText: '#FFFFFF' },
-    dark: { accent: '#FBBF24', accentSoft: '#78350F', accentText: '#2A1202' },
+    label: 'Gold',
+    light: { accent: '#A16207', accentSoft: '#FCF4DF', accentText: '#FFFFFF' },
+    dark: { accent: '#F5B942', accentSoft: '#332409', accentText: '#231602' },
   },
   {
     id: 'rose',
     label: 'Rose',
-    light: { accent: '#BE123C', accentSoft: '#FFE4E6', accentText: '#FFFFFF' },
-    dark: { accent: '#FB7185', accentSoft: '#881337', accentText: '#2E0511' },
+    light: { accent: '#BE123C', accentSoft: '#FCECEF', accentText: '#FFFFFF' },
+    dark: { accent: '#FB7185', accentSoft: '#3A1320', accentText: '#2B0611' },
   },
 ];
 
 export const Palette = {
   light: {
-    bg: '#F4F6F8',
+    bg: '#F3F5F8',
     surface: '#FFFFFF',
-    surfaceAlt: '#ECEFF3',
-    border: '#DFE4EA',
-    text: '#0F172A',
+    surfaceAlt: '#EEF2F6',
+    border: '#E2E8F0',
+    text: '#0B1324',
     textSecondary: '#475569',
-    textMuted: '#5B6B7F',
-    accent: '#0F766E',
-    accentSoft: '#CCFBF1',
+    textMuted: '#5B6B82',
+    accent: '#0D7A72',
+    accentSoft: '#E4F7F5',
     accentText: '#FFFFFF',
-    profit: '#15803D',
-    profitBg: '#DCFCE7',
-    loss: '#B91C1C',
-    lossBg: '#FEE2E2',
+    profit: '#047857',
+    profitBg: '#E6F9F0',
+    loss: '#BE123C',
+    lossBg: '#FFEBEF',
     warning: '#B45309',
-    warningBg: '#FEF3C7',
+    warningBg: '#FEF5E0',
     earnings: '#6D28D9',
-    earningsBg: '#EDE9FE',
+    earningsBg: '#F1EBFE',
     dividend: '#0369A1',
-    dividendBg: '#E0F2FE',
+    dividendBg: '#E8F6FE',
     tabBar: '#FFFFFF',
   },
   dark: {
-    bg: '#0B1117',
-    surface: '#141D26',
-    surfaceAlt: '#1C2733',
-    border: '#263445',
-    text: '#F1F5F9',
-    textSecondary: '#94A3B8',
-    textMuted: '#8B9BB4',
+    bg: '#090C10',
+    surface: '#11161F',
+    surfaceAlt: '#18202C',
+    border: '#232E3F',
+    text: '#F4F7FB',
+    textSecondary: '#9AA8BE',
+    textMuted: '#8393AC',
     accent: '#2DD4BF',
-    accentSoft: '#134E4A',
-    accentText: '#042F2E',
-    profit: '#4ADE80',
-    profitBg: '#052E16',
-    loss: '#FCA5A5',
-    lossBg: '#450A0A',
+    accentSoft: '#103130',
+    accentText: '#042524',
+    profit: '#34D399',
+    profitBg: '#0A2920',
+    loss: '#FB7185',
+    lossBg: '#331019',
     warning: '#FBBF24',
-    warningBg: '#451A03',
+    warningBg: '#2E1E06',
     earnings: '#C4B5FD',
-    earningsBg: '#2E1065',
+    earningsBg: '#241645',
     dividend: '#7DD3FC',
-    dividendBg: '#082F49',
-    tabBar: '#101820',
+    dividendBg: '#0C293D',
+    tabBar: '#0D1117',
   },
 } as const;
 
@@ -132,9 +132,9 @@ export function buildPalette(
     scheme === 'dark' && oled
       ? {
           bg: '#000000',
-          surface: '#0A0E14',
-          surfaceAlt: '#131922',
-          border: '#1F2937',
+          surface: '#0B0E14',
+          surfaceAlt: '#141923',
+          border: '#1E2736',
           tabBar: '#000000',
         }
       : {};
@@ -144,5 +144,28 @@ export function buildPalette(
     accent: accentSet.accent,
     accentSoft: accentSet.accentSoft,
     accentText: accentSet.accentText,
+  };
+}
+
+/**
+ * Subtle cross-platform card elevation: airy porcelain shadow in Light mode,
+ * crisp obsidian surface separation without heavy artifacts in Dark mode.
+ */
+export function getCardElevation(scheme: 'light' | 'dark') {
+  if (scheme === 'light') {
+    return {
+      shadowColor: '#0F172A',
+      shadowOffset: { width: 0, height: 3 },
+      shadowOpacity: 0.055,
+      shadowRadius: 10,
+      elevation: 2,
+    };
+  }
+  return {
+    shadowColor: '#000000',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.24,
+    shadowRadius: 12,
+    elevation: 2,
   };
 }

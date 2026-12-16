@@ -1,10 +1,34 @@
 import React from 'react';
-import { Platform, Pressable, View } from 'react-native';
+import { Platform, Pressable, StyleSheet, View } from 'react-native';
 import { Tabs, useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 
 import { usePalette } from '@/hooks/use-palette';
 import { useSettings } from '@/hooks/use-settings';
+
+function TabIcon({
+  name,
+  color,
+  focused,
+  accentSoft,
+  size = 21,
+}: {
+  name: React.ComponentProps<typeof Ionicons>['name'];
+  color: string;
+  focused: boolean;
+  accentSoft: string;
+  size?: number;
+}) {
+  return (
+    <View
+      style={[
+        styles.iconPill,
+        focused ? { backgroundColor: accentSoft } : null,
+      ]}>
+      <Ionicons name={name} size={size} color={color} />
+    </View>
+  );
+}
 
 export default function TabsLayout() {
   const c = usePalette();
@@ -12,27 +36,36 @@ export default function TabsLayout() {
   const { settings, updateSettings } = useSettings();
 
   const headerActions = () => (
-    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginRight: 12 }}>
+    <View style={styles.headerActions}>
       <Pressable
         onPress={() => void updateSettings({ hideAmounts: !settings.hideAmounts })}
-        hitSlop={8}
-        style={{ padding: 5 }}
+        hitSlop={6}
+        style={[
+          styles.headerIconBtn,
+          {
+            backgroundColor: settings.hideAmounts ? c.warningBg : c.surfaceAlt,
+            borderColor: settings.hideAmounts ? c.warning : c.border,
+          },
+        ]}
         accessibilityLabel={
           settings.hideAmounts ? 'Show dollar amounts' : 'Hide dollar amounts'
         }>
         <Ionicons
           name={settings.hideAmounts ? 'eye-off-outline' : 'eye-outline'}
-          size={21}
+          size={18}
           color={settings.hideAmounts ? c.warning : c.textSecondary}
         />
       </Pressable>
 
       <Pressable
         onPress={() => router.push('/settings')}
-        hitSlop={8}
-        style={{ padding: 5 }}
+        hitSlop={6}
+        style={[
+          styles.headerIconBtn,
+          { backgroundColor: c.surfaceAlt, borderColor: c.border },
+        ]}
         accessibilityLabel="Settings and Backup">
-        <Ionicons name="options-outline" size={22} color={c.accent} />
+        <Ionicons name="options-outline" size={18} color={c.accent} />
       </Pressable>
     </View>
   );
@@ -40,30 +73,39 @@ export default function TabsLayout() {
   return (
     <Tabs
       screenOptions={{
-        headerStyle: { backgroundColor: c.surface },
+        headerStyle: {
+          backgroundColor: c.surface,
+          borderBottomWidth: StyleSheet.hairlineWidth,
+          borderBottomColor: c.border,
+        },
         headerTintColor: c.text,
         headerShadowVisible: false,
-        headerTitleStyle: { fontWeight: '800', fontSize: 18 },
+        headerTitleStyle: {
+          fontWeight: '800',
+          fontSize: 18,
+          letterSpacing: -0.3,
+        },
         headerRight: headerActions,
         tabBarActiveTintColor: c.accent,
         tabBarInactiveTintColor: c.textMuted,
         tabBarStyle: {
           backgroundColor: c.tabBar,
           borderTopColor: c.border,
-          height: Platform.OS === 'ios' ? 86 : 72,
-          paddingBottom: Platform.OS === 'ios' ? 24 : 12,
-          paddingTop: 4,
+          borderTopWidth: StyleSheet.hairlineWidth,
+          height: Platform.OS === 'ios' ? 86 : 74,
+          paddingBottom: Platform.OS === 'ios' ? 22 : 10,
+          paddingTop: 6,
         },
         tabBarItemStyle: {
           paddingVertical: 0,
         },
         tabBarIconStyle: {
-          marginBottom: -2,
+          marginBottom: 1,
         },
         tabBarLabelStyle: {
           fontSize: 11,
           fontWeight: '700',
-          marginBottom: 2,
+          marginBottom: 1,
         },
       }}>
       <Tabs.Screen
@@ -72,10 +114,11 @@ export default function TabsLayout() {
           title: 'HoldMyStock',
           tabBarLabel: 'Holdings',
           tabBarIcon: ({ color, focused }) => (
-            <Ionicons
+            <TabIcon
               name={focused ? 'briefcase' : 'briefcase-outline'}
-              size={22}
               color={typeof color === 'string' ? color : c.textMuted}
+              focused={focused}
+              accentSoft={c.accentSoft}
             />
           ),
         }}
@@ -86,10 +129,11 @@ export default function TabsLayout() {
           title: 'News & Events',
           tabBarLabel: 'Radar',
           tabBarIcon: ({ color, focused }) => (
-            <Ionicons
+            <TabIcon
               name={focused ? 'radio' : 'radio-outline'}
-              size={22}
               color={typeof color === 'string' ? color : c.textMuted}
+              focused={focused}
+              accentSoft={c.accentSoft}
             />
           ),
         }}
@@ -100,10 +144,12 @@ export default function TabsLayout() {
           title: 'Log a Buy',
           tabBarLabel: 'Log Buy',
           tabBarIcon: ({ color, focused }) => (
-            <Ionicons
+            <TabIcon
               name={focused ? 'add-circle' : 'add-circle-outline'}
-              size={25}
               color={typeof color === 'string' ? color : c.textMuted}
+              focused={focused}
+              accentSoft={c.accentSoft}
+              size={23}
             />
           ),
         }}
@@ -114,10 +160,11 @@ export default function TabsLayout() {
           title: 'Profit Calculator',
           tabBarLabel: 'Calc',
           tabBarIcon: ({ color, focused }) => (
-            <Ionicons
+            <TabIcon
               name={focused ? 'calculator' : 'calculator-outline'}
-              size={22}
               color={typeof color === 'string' ? color : c.textMuted}
+              focused={focused}
+              accentSoft={c.accentSoft}
             />
           ),
         }}
@@ -128,10 +175,11 @@ export default function TabsLayout() {
           title: 'Closed Trades',
           tabBarLabel: 'History',
           tabBarIcon: ({ color, focused }) => (
-            <Ionicons
+            <TabIcon
               name={focused ? 'time' : 'time-outline'}
-              size={22}
               color={typeof color === 'string' ? color : c.textMuted}
+              focused={focused}
+              accentSoft={c.accentSoft}
             />
           ),
         }}
@@ -139,3 +187,27 @@ export default function TabsLayout() {
     </Tabs>
   );
 }
+
+const styles = StyleSheet.create({
+  headerActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    marginRight: 14,
+  },
+  headerIconBtn: {
+    width: 34,
+    height: 34,
+    borderRadius: 10,
+    borderWidth: StyleSheet.hairlineWidth,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  iconPill: {
+    paddingHorizontal: 13,
+    paddingVertical: 3,
+    borderRadius: 999,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+});

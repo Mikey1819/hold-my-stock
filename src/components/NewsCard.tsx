@@ -3,6 +3,7 @@ import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import * as WebBrowser from 'expo-web-browser';
 
+import { getCardElevation } from '@/constants/theme';
 import { usePalette } from '@/hooks/use-palette';
 import { useSettings } from '@/hooks/use-settings';
 import type { StockNewsItem } from '@/types/trade';
@@ -15,7 +16,8 @@ interface NewsCardProps {
 
 export function NewsCard({ item, showTicker = true }: NewsCardProps) {
   const c = usePalette();
-  const { fontScale } = useSettings();
+  const { fontScale, resolvedScheme } = useSettings();
+  const cardElev = getCardElevation(resolvedScheme);
 
   const openArticle = async () => {
     try {
@@ -30,6 +32,7 @@ export function NewsCard({ item, showTicker = true }: NewsCardProps) {
       onPress={openArticle}
       style={({ pressed }) => [
         styles.card,
+        cardElev,
         {
           backgroundColor: c.surface,
           borderColor: c.border,
@@ -86,9 +89,9 @@ export function NewsCard({ item, showTicker = true }: NewsCardProps) {
 
 const styles = StyleSheet.create({
   card: {
-    borderRadius: 14,
+    borderRadius: 16,
     borderWidth: 1,
-    padding: 13,
+    padding: 14,
     marginBottom: 10,
     gap: 6,
   },

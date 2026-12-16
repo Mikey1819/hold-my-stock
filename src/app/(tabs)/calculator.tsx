@@ -12,6 +12,7 @@ import {
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 
+import { getCardElevation } from '@/constants/theme';
 import { usePalette } from '@/hooks/use-palette';
 import { useSettings } from '@/hooks/use-settings';
 import { useTrades } from '@/hooks/use-trades';
@@ -38,7 +39,8 @@ const PARTIAL_SELL_RATIOS = [
 
 export default function CalculatorScreen() {
   const c = usePalette();
-  const { settings } = useSettings();
+  const { settings, resolvedScheme } = useSettings();
+  const cardElev = getCardElevation(resolvedScheme);
   const hideAmounts = settings.hideAmounts;
   const router = useRouter();
   const params = useLocalSearchParams<{ tradeId?: string }>();
@@ -249,6 +251,7 @@ export default function CalculatorScreen() {
         <View
           style={[
             styles.card,
+            cardElev,
             { backgroundColor: c.surface, borderColor: c.border },
           ]}>
           <View style={styles.sectionHeaderRow}>
@@ -398,6 +401,7 @@ export default function CalculatorScreen() {
         <View
           style={[
             styles.card,
+            cardElev,
             { backgroundColor: c.surface, borderColor: c.border },
           ]}>
           <View style={styles.sectionHeaderRow}>
@@ -721,13 +725,23 @@ export default function CalculatorScreen() {
           <View
             style={[
               styles.card,
+              cardElev,
               { backgroundColor: c.surface, borderColor: c.border },
             ]}>
             <View
               style={[
                 styles.heroResultBox,
-                { backgroundColor: heroToneBg, borderColor: heroToneColor },
+                {
+                  backgroundColor: heroToneBg,
+                  borderColor: `${heroToneColor}40`,
+                },
               ]}>
+              <View
+                style={[
+                  styles.heroAccentPill,
+                  { backgroundColor: heroToneColor },
+                ]}
+              />
               <View style={styles.heroResultTop}>
                 <Text style={[styles.heroResultLabel, { color: heroToneColor }]}>
                   {sim.hasFees
@@ -903,6 +917,7 @@ export default function CalculatorScreen() {
           <View
             style={[
               styles.card,
+              cardElev,
               { backgroundColor: c.surface, borderColor: c.border },
             ]}>
             <Text style={[styles.sectionLabel, { color: c.accent }]}>
@@ -1005,6 +1020,7 @@ export default function CalculatorScreen() {
           <View
             style={[
               styles.card,
+              cardElev,
               { backgroundColor: c.surface, borderColor: c.border },
             ]}>
             <View style={styles.sectionHeaderRow}>
@@ -1119,9 +1135,9 @@ const styles = StyleSheet.create({
     gap: 13,
   },
   card: {
-    borderRadius: 16,
+    borderRadius: 18,
     borderWidth: 1,
-    padding: 15,
+    padding: 16,
     gap: 11,
   },
   sectionHeaderRow: {
@@ -1282,10 +1298,16 @@ const styles = StyleSheet.create({
     fontWeight: '700',
   },
   heroResultBox: {
-    borderRadius: 13,
+    borderRadius: 14,
     borderWidth: 1,
-    padding: 13,
-    gap: 5,
+    padding: 14,
+    gap: 6,
+  },
+  heroAccentPill: {
+    width: 34,
+    height: 3.5,
+    borderRadius: 999,
+    marginBottom: 2,
   },
   heroResultTop: {
     flexDirection: 'row',
