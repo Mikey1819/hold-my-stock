@@ -20,13 +20,13 @@ module.exports = {
     ios: {
       bundleIdentifier: 'com.personal.holdmystock',
       buildNumber: String(buildNumber),
-      icon: './assets/expo.icon',
+      icon: './assets/images/icon.png',
     },
     android: {
       package: 'com.personal.holdmystock',
       versionCode: buildNumber,
       adaptiveIcon: {
-        backgroundColor: '#0F766E',
+        backgroundColor: '#090C10',
         foregroundImage: './assets/images/android-icon-foreground.png',
         backgroundImage: './assets/images/android-icon-background.png',
         monochromeImage: './assets/images/android-icon-monochrome.png',
@@ -42,9 +42,9 @@ module.exports = {
       [
         'expo-splash-screen',
         {
-          backgroundColor: '#0F766E',
+          backgroundColor: '#090C10',
           image: './assets/images/splash-icon.png',
-          imageWidth: 76,
+          imageWidth: 160,
         },
       ],
       'expo-sqlite',

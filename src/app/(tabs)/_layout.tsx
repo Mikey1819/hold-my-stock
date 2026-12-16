@@ -1,10 +1,13 @@
 import React from 'react';
-import { Platform, Pressable, StyleSheet, View } from 'react-native';
+import { Image, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import { Tabs, useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 
 import { usePalette } from '@/hooks/use-palette';
 import { useSettings } from '@/hooks/use-settings';
+
+// eslint-disable-next-line @typescript-eslint/no-require-imports
+const BRAND_MARK = require('../../../assets/images/brand-mark.png');
 
 function TabIcon({
   name,
@@ -112,6 +115,18 @@ export default function TabsLayout() {
         name="index"
         options={{
           title: 'HoldMyStock',
+          headerTitle: () => (
+            <View style={styles.brandHeader}>
+              <Image
+                source={BRAND_MARK}
+                style={[styles.brandIcon, { borderColor: c.border }]}
+                accessibilityLabel="HoldMyStock app icon"
+              />
+              <Text style={[styles.brandTitle, { color: c.text }]}>
+                HoldMyStock
+              </Text>
+            </View>
+          ),
           tabBarLabel: 'Holdings',
           tabBarIcon: ({ color, focused }) => (
             <TabIcon
@@ -189,6 +204,22 @@ export default function TabsLayout() {
 }
 
 const styles = StyleSheet.create({
+  brandHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 9,
+  },
+  brandIcon: {
+    width: 28,
+    height: 28,
+    borderRadius: 8,
+    borderWidth: StyleSheet.hairlineWidth,
+  },
+  brandTitle: {
+    fontWeight: '800',
+    fontSize: 18,
+    letterSpacing: -0.3,
+  },
   headerActions: {
     flexDirection: 'row',
     alignItems: 'center',
