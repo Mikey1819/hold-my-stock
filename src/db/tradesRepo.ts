@@ -22,6 +22,8 @@ interface TradeRow {
   market_price_at_buy: number | null;
   price_source: string;
   shares: number | null;
+  buy_fees: number | null;
+  sell_fees: number | null;
   buy_reason: string;
   thesis_tags: string;
   estimated_sell_at: number;
@@ -65,6 +67,8 @@ function rowToTrade(row: TradeRow): Trade {
     marketPriceAtBuy: row.market_price_at_buy,
     priceSource: row.price_source as PriceSource,
     shares: row.shares,
+    buyFees: row.buy_fees ?? null,
+    sellFees: row.sell_fees ?? null,
     buyReason: row.buy_reason,
     thesisTags: tags,
     estimatedSellAt: row.estimated_sell_at,
@@ -194,10 +198,10 @@ async function upsertTradeRow(trade: Trade): Promise<void> {
   await db.runAsync(
     `INSERT OR REPLACE INTO trades (
       id, symbol, company_name, buy_at, buy_price, market_price_at_buy, price_source,
-      shares, buy_reason, thesis_tags, estimated_sell_at, estimated_sell_label,
+      shares, buy_fees, sell_fees, buy_reason, thesis_tags, estimated_sell_at, estimated_sell_label,
       target_sell_price, exit_condition, reminder_enabled, reminder_id,
       status, sell_at, sell_price, sell_reflection, created_at, updated_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [
       trade.id,
       trade.symbol,
@@ -207,6 +211,8 @@ async function upsertTradeRow(trade: Trade): Promise<void> {
       trade.marketPriceAtBuy,
       trade.priceSource,
       trade.shares,
+      trade.buyFees ?? null,
+      trade.sellFees ?? null,
       trade.buyReason,
       JSON.stringify(trade.thesisTags),
       trade.estimatedSellAt,
@@ -225,6 +231,10 @@ async function upsertTradeRow(trade: Trade): Promise<void> {
   );
 }
 
+function cleanOptionalFee(val: number | null | undefined): number | null {
+  return typeof val === 'number' && Number.isFinite(val) && val > 0 ? val : null;
+}
+
 export async function createTrade(input: CreateTradeInput): Promise<Trade> {
   const now = Date.now();
   const trade: Trade = {
@@ -236,6 +246,8 @@ export async function createTrade(input: CreateTradeInput): Promise<Trade> {
     marketPriceAtBuy: input.marketPriceAtBuy,
     priceSource: input.priceSource,
     shares: input.shares,
+    buyFees: cleanOptionalFee(input.buyFees),
+    sellFees: cleanOptionalFee(input.sellFees),
     buyReason: input.buyReason.trim(),
     thesisTags: input.thesisTags,
     estimatedSellAt: input.estimatedSellAt,
@@ -281,6 +293,14 @@ export async function updateTrade(
         : existing.marketPriceAtBuy,
     priceSource: patch.priceSource ?? existing.priceSource,
     shares: patch.shares !== undefined ? patch.shares : existing.shares,
+    buyFees:
+      patch.buyFees !== undefined
+        ? cleanOptionalFee(patch.buyFees)
+        : (existing.buyFees ?? null),
+    sellFees:
+      patch.sellFees !== undefined
+        ? cleanOptionalFee(patch.sellFees)
+        : (existing.sellFees ?? null),
     buyReason:
       patch.buyReason !== undefined ? patch.buyReason.trim() : existing.buyReason,
     thesisTags: patch.thesisTags ?? existing.thesisTags,
@@ -333,6 +353,10 @@ export async function closeTrade(
     status: 'closed',
     sellAt: input.sellAt,
     sellPrice: input.sellPrice,
+    sellFees:
+      input.sellFees !== undefined
+        ? cleanOptionalFee(input.sellFees)
+        : (existing.sellFees ?? null),
     sellReflection: input.sellReflection.trim() || null,
     reminderEnabled: false,
     reminderId: null,
@@ -396,6 +420,14 @@ export async function convertWatchlistTrade(
     marketPriceAtBuy: input.marketPriceAtBuy,
     priceSource: input.priceSource,
     shares: input.shares,
+    buyFees:
+      input.buyFees !== undefined
+        ? cleanOptionalFee(input.buyFees)
+        : (existing.buyFees ?? null),
+    sellFees:
+      input.sellFees !== undefined
+        ? cleanOptionalFee(input.sellFees)
+        : (existing.sellFees ?? null),
     estimatedSellAt: input.estimatedSellAt,
     reminderEnabled: input.reminderEnabled,
     reminderId: input.reminderId ?? null,

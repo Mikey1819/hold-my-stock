@@ -4,10 +4,11 @@
 
 - **Native:** `src/db/client.ts` via `expo-sqlite` (`openDatabaseAsync('holdmystock.db')`), WAL mode + foreign keys enabled.
 - **Web preview:** `src/db/client.web.ts` stubs native SQLite (no `expo-sqlite` import) and `tradesRepo.ts` / `settingsRepo.ts` / `eventAlertsRepo.ts` / `marketCacheRepo.ts` fall back to `localStorage` keys (`holdmystock_trades_v1`, `holdmystock_notes_v1`, `holdmystock_user_settings_v1`, `holdmystock_event_reminders_v1`, `holdmystock_quotes_cache_v1`, `holdmystock_intel_cache_v1`, `holdmystock_safe_copy_v1`).
-- **Schema version:** Tracked via `PRAGMA user_version` (`CURRENT_SCHEMA_VERSION = 2` in `src/utils/backup.ts`).
+- **Schema version:** Tracked via `PRAGMA user_version` (`CURRENT_SCHEMA_VERSION = 3` in `src/utils/backup.ts`).
   - **v1:** `trades`, `trade_notes`, indexes (`idx_trades_status`, `idx_trades_symbol`, `idx_trades_sell_at`, `idx_trade_notes_trade`).
   - **v2:** `app_meta (key TEXT PK, value TEXT, updated_at INTEGER)` storing `schema_migrated_v2`, `user_settings_v1`, `event_reminders_v1`, `market_quotes_cache_v1`, and `market_intel_cache_v1`.
-  - **Migration rule:** Future upgrades (`v3+`) must ONLY use `CREATE TABLE IF NOT EXISTS` / `ALTER TABLE ... ADD COLUMN` inside `runMigrations()` and increment `CURRENT_SCHEMA_VERSION`. Never drop or truncate user tables.
+  - **v3:** Forward-only additive `ALTER TABLE trades ADD COLUMN buy_fees REAL` & `sell_fees REAL` (with `PRAGMA table_info(trades)` existence guard) for total spend, clean profit, and after-tax break-even sell price.
+  - **Migration rule:** Future upgrades (`v4+`) must ONLY use `CREATE TABLE IF NOT EXISTS` / `ALTER TABLE ... ADD COLUMN` inside `runMigrations()` and increment `CURRENT_SCHEMA_VERSION`. Never drop or truncate user tables.
 
 ### `trades` Table Columns (`src/types/trade.ts` ↔ `src/db/tradesRepo.ts`)
 
@@ -21,6 +22,8 @@
 | `market_price_at_buy` | `marketPriceAtBuy` | `REAL` nullable — auto-fetched market price preserved on manual edits |
 | `price_source` | `priceSource` | `'auto_live' \| 'auto_intraday' \| 'auto_daily' \| 'manual'` |
 | `shares` | `shares` | `REAL` nullable |
+| `buy_fees` | `buyFees` | `REAL` nullable — buy-side commission, platform fees & tax (USD) |
+| `sell_fees` | `sellFees` | `REAL` nullable — estimated (open) or actual (closed) sell-side fees & tax (USD) |
 | `buy_reason` | `buyReason` | `TEXT` required thesis |
 | `thesis_tags` | `thesisTags` | `TEXT` JSON string array |
 | `estimated_sell_at` | `estimatedSellAt` | `INTEGER` UTC ms |
@@ -77,4 +80,4 @@ interface UserSettings {
   - Always backwards-compatible with `formatVersion: 1` backups that omit `settings` and `eventAlerts`.
   - `reminderId` and `eventAlerts[].notificationId` are cleared to `null` on parse (and expired event alerts pruned) so restored devices schedule clean local notifications.
   - **Safe Merge (`mergeBackups`):** Deduplicates trades by `id` (incoming wins only when `incoming.updatedAt > existing.updatedAt`) and deduplicates notes by `id` for existing trades.
-- **CSV Export (`tradesToCsv`):** RFC-4180 escaped 18-column export including ISO timestamps, prices, tags, exit rules, realized return %, and sell reflection.
+- **CSV Export (`tradesToCsv`):** RFC-4180 escaped 23-column export including ISO timestamps, prices, buy/sell fees & tax, total spend, break-even sell price, tags, exit rules, clean return %, clean profit $, and sell reflection.

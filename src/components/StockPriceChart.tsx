@@ -31,6 +31,7 @@ import {
   resolveInitialChartRange,
 } from '@/utils/chartSeries';
 import { formatCurrency, formatDateShort, formatPercent } from '@/utils/format';
+import { calculateBreakEvenPrice } from '@/utils/pricing';
 
 interface StockPriceChartProps {
   trade: Trade;
@@ -75,6 +76,19 @@ export function StockPriceChart({ trade, refreshNonce = 0 }: StockPriceChartProp
     };
   }, [trade.symbol, range, refreshNonce]);
 
+  const breakEvenPrice = useMemo(
+    () =>
+      !isWatching
+        ? calculateBreakEvenPrice(
+            trade.buyPrice,
+            trade.shares,
+            trade.buyFees ?? null,
+            trade.sellFees ?? null
+          )
+        : null,
+    [isWatching, trade.buyPrice, trade.shares, trade.buyFees, trade.sellFees]
+  );
+
   const geom = useMemo(
     () =>
       computeChartGeometry({
@@ -83,6 +97,7 @@ export function StockPriceChart({ trade, refreshNonce = 0 }: StockPriceChartProp
         height: CHART_HEIGHT,
         buyAt: trade.buyAt,
         buyPrice: trade.buyPrice,
+        breakEvenPrice,
         targetSellPrice: trade.targetSellPrice,
         sellAt: trade.sellAt,
         sellPrice: trade.sellPrice,
@@ -92,6 +107,7 @@ export function StockPriceChart({ trade, refreshNonce = 0 }: StockPriceChartProp
       chartWidth,
       trade.buyAt,
       trade.buyPrice,
+      breakEvenPrice,
       trade.targetSellPrice,
       trade.sellAt,
       trade.sellPrice,
@@ -284,6 +300,20 @@ export function StockPriceChart({ trade, refreshNonce = 0 }: StockPriceChartProp
                   opacity={0.9}
                 />
 
+                {/* Break-even sell price (after fees & tax) horizontal guide line */}
+                {geom.breakEvenLineY !== null && (
+                  <Line
+                    x1={6}
+                    y1={geom.breakEvenLineY}
+                    x2={chartWidth - 6}
+                    y2={geom.breakEvenLineY}
+                    stroke={c.warning}
+                    strokeWidth={1.3}
+                    strokeDasharray="3,3"
+                    opacity={0.92}
+                  />
+                )}
+
                 {/* Area fill + Price Curve */}
                 <Path d={geom.areaPath} fill="url(#priceAreaGrad)" />
                 <Path
@@ -392,6 +422,15 @@ export function StockPriceChart({ trade, refreshNonce = 0 }: StockPriceChartProp
             {formatCurrency(trade.buyPrice)}
           </Text>
         </View>
+
+        {geom && geom.breakEvenLineY !== null && breakEvenPrice !== null && (
+          <View style={styles.legendItem}>
+            <View style={[styles.dot, { backgroundColor: c.warning }]} />
+            <Text style={[styles.legendText, { color: c.textSecondary }]}>
+              Break-even {formatCurrency(breakEvenPrice)}
+            </Text>
+          </View>
+        )}
 
         {trade.targetSellPrice !== null && (
           <View style={styles.legendItem}>

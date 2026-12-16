@@ -10,6 +10,8 @@ export interface Trade {
   marketPriceAtBuy: number | null;
   priceSource: PriceSource;
   shares: number | null;
+  buyFees?: number | null; // Buy-side brokerage, platform fees & tax (USD)
+  sellFees?: number | null; // Estimated (while open) or actual (when closed) sell-side fees & tax (USD)
   buyReason: string;
   thesisTags: string[];
   estimatedSellAt: number; // UTC ms
@@ -34,6 +36,8 @@ export interface CreateTradeInput {
   marketPriceAtBuy: number | null;
   priceSource: PriceSource;
   shares: number | null;
+  buyFees?: number | null;
+  sellFees?: number | null;
   buyReason: string;
   thesisTags: string[];
   estimatedSellAt: number;
@@ -51,6 +55,8 @@ export interface ConvertWatchlistInput {
   marketPriceAtBuy: number | null;
   priceSource: PriceSource;
   shares: number | null;
+  buyFees?: number | null;
+  sellFees?: number | null;
   estimatedSellAt: number;
   reminderEnabled: boolean;
 }
@@ -61,6 +67,8 @@ export interface UpdateTradeInput {
   marketPriceAtBuy?: number | null;
   priceSource?: PriceSource;
   shares?: number | null;
+  buyFees?: number | null;
+  sellFees?: number | null;
   buyReason?: string;
   thesisTags?: string[];
   estimatedSellAt?: number;
@@ -74,6 +82,7 @@ export interface UpdateTradeInput {
 export interface CloseTradeInput {
   sellAt: number;
   sellPrice: number;
+  sellFees?: number | null;
   sellReflection: string;
 }
 

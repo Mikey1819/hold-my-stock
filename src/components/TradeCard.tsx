@@ -12,7 +12,13 @@ import {
   formatDateTime,
   formatPercent,
 } from '@/utils/format';
-import { calculatePnl, getDaysHeld, getSellCountdown } from '@/utils/pricing';
+import {
+  calculateBreakEvenPrice,
+  calculatePnl,
+  getDaysHeld,
+  getSellCountdown,
+  roundPrice,
+} from '@/utils/pricing';
 
 interface TradeCardProps {
   trade: Trade;
@@ -29,8 +35,30 @@ export function TradeCard({ trade, quote, onPress }: TradeCardProps) {
   const comparePrice = isClosed ? trade.sellPrice : quote?.price;
   const pnl =
     !isWatching && comparePrice !== null && comparePrice !== undefined
-      ? calculatePnl(trade.buyPrice, comparePrice, trade.shares)
+      ? calculatePnl(
+          trade.buyPrice,
+          comparePrice,
+          trade.shares,
+          trade.buyFees ?? null,
+          trade.sellFees ?? null
+        )
       : null;
+
+  const buyFeesVal = trade.buyFees ?? 0;
+  const sellFeesVal = trade.sellFees ?? 0;
+  const hasRecordedFees = buyFeesVal > 0 || sellFeesVal > 0;
+  const totalSpendVal =
+    !isWatching && trade.shares !== null
+      ? roundPrice(trade.buyPrice * trade.shares + buyFeesVal)
+      : null;
+  const breakEvenPrice = !isWatching
+    ? calculateBreakEvenPrice(
+        trade.buyPrice,
+        trade.shares,
+        trade.buyFees ?? null,
+        trade.sellFees ?? null
+      )
+    : null;
 
   const entryGapPct =
     isWatching && comparePrice !== null && comparePrice !== undefined && trade.buyPrice > 0
@@ -131,8 +159,12 @@ export function TradeCard({ trade, quote, onPress }: TradeCardProps) {
                     {formatPercent(pnl.changePercent)}
                     {pnl.dollarPnl !== null
                       ? hideAmounts
-                        ? ' (••••)'
-                        : ` (${formatCurrency(pnl.dollarPnl, true)})`
+                        ? pnl.hasFees
+                          ? ' net (••••)'
+                          : ' (••••)'
+                        : ` (${formatCurrency(pnl.dollarPnl, true)}${
+                            pnl.hasFees ? ' net' : ''
+                          })`
                       : ''}
                   </Text>
                 </View>
@@ -161,6 +193,84 @@ export function TradeCard({ trade, quote, onPress }: TradeCardProps) {
           · {isWatching ? `Added ${formatDateShort(trade.createdAt)}` : formatDateTime(trade.buyAt)}
         </Text>
       </View>
+
+      {/* Total Spend & Break-Even Column Strip (when fees & tax are recorded) */}
+      {!isWatching &&
+        hasRecordedFees &&
+        totalSpendVal !== null &&
+        (!isClosed && breakEvenPrice !== null ? (
+          <View
+            style={[
+              styles.taxStrip,
+              {
+                backgroundColor:
+                  pnl && !pnl.isAboveBreakEven ? c.warningBg : c.surfaceAlt,
+                borderColor:
+                  pnl && !pnl.isAboveBreakEven ? c.warning : c.border,
+              },
+            ]}>
+            <View style={{ flex: 1, minWidth: 0 }}>
+              <Text style={[styles.taxColLabel, { color: c.textMuted }]}>
+                TOTAL SPEND (INCL. TAX)
+              </Text>
+              <Text style={[styles.taxColVal, { color: c.text }]}>
+                {hideAmounts ? '••••' : formatCurrency(totalSpendVal)}
+              </Text>
+            </View>
+            <View style={{ flex: 1.15, minWidth: 0, alignItems: 'flex-end' }}>
+              <Text style={[styles.taxColLabel, { color: c.textMuted }]}>
+                SELL ABOVE TO PROFIT
+              </Text>
+              <Text
+                style={[
+                  styles.taxColVal,
+                  {
+                    color:
+                      pnl && pnl.isAboveBreakEven
+                        ? c.profit
+                        : pnl && !pnl.isAboveBreakEven
+                          ? c.warning
+                          : c.text,
+                  },
+                ]}>
+                {formatCurrency(breakEvenPrice)}
+                {pnl &&
+                !pnl.isAboveBreakEven &&
+                pnl.neededToBreakEvenPerShare !== null &&
+                pnl.neededToBreakEvenPerShare > 0
+                  ? ` (+${formatCurrency(pnl.neededToBreakEvenPerShare)})`
+                  : pnl && pnl.isAboveBreakEven
+                    ? ' ✓'
+                    : ''}
+              </Text>
+            </View>
+          </View>
+        ) : isClosed ? (
+          <View
+            style={[
+              styles.taxStrip,
+              { backgroundColor: c.surfaceAlt, borderColor: c.border },
+            ]}>
+            <View style={{ flex: 1, minWidth: 0 }}>
+              <Text style={[styles.taxColLabel, { color: c.textMuted }]}>
+                TOTAL SPEND
+              </Text>
+              <Text style={[styles.taxColVal, { color: c.text }]}>
+                {hideAmounts ? '••••' : formatCurrency(totalSpendVal)}
+              </Text>
+            </View>
+            <View style={{ flex: 1, minWidth: 0, alignItems: 'flex-end' }}>
+              <Text style={[styles.taxColLabel, { color: c.textMuted }]}>
+                FEES & TAX PAID
+              </Text>
+              <Text style={[styles.taxColVal, { color: c.textSecondary }]}>
+                {hideAmounts
+                  ? '••••'
+                  : formatCurrency(roundPrice(buyFeesVal + sellFeesVal))}
+              </Text>
+            </View>
+          </View>
+        ) : null)}
 
       {/* Why I Bought Box */}
       <View style={[styles.reasonBox, { backgroundColor: c.surfaceAlt }]}>
@@ -415,6 +525,27 @@ const styles = StyleSheet.create({
   receiptText: {
     fontSize: 12,
     flexShrink: 1,
+  },
+  taxStrip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+    paddingHorizontal: 10,
+    paddingVertical: 7,
+    borderRadius: 9,
+    borderWidth: StyleSheet.hairlineWidth,
+  },
+  taxColLabel: {
+    fontSize: 9,
+    fontWeight: '800',
+    letterSpacing: 0.6,
+  },
+  taxColVal: {
+    fontSize: 12,
+    fontWeight: '800',
+    fontVariant: ['tabular-nums'],
+    marginTop: 1,
   },
   reasonBox: {
     borderRadius: 10,

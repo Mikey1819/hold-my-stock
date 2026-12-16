@@ -9,7 +9,7 @@ import type {
 import { calculatePnl, normalizeUsTicker } from './pricing';
 
 export const BACKUP_FORMAT_VERSION = 2;
-export const CURRENT_SCHEMA_VERSION = 2;
+export const CURRENT_SCHEMA_VERSION = 3;
 
 export interface HoldMyStockBackup {
   app: 'HoldMyStock';
@@ -119,6 +119,8 @@ function normalizeTrade(raw: unknown): Trade | null {
     marketPriceAtBuy: asPositiveNumber(r.marketPriceAtBuy),
     priceSource,
     shares: asPositiveNumber(r.shares),
+    buyFees: asPositiveNumber(r.buyFees),
+    sellFees: asPositiveNumber(r.sellFees),
     buyReason: typeof r.buyReason === 'string' ? r.buyReason : '',
     thesisTags,
     estimatedSellAt: estimatedSellAt ?? buyAt + 180 * 24 * 60 * 60 * 1000,
@@ -312,6 +314,10 @@ export function tradesToCsv(trades: Trade[]): string {
     'Market Price at Buy',
     'Price Source',
     'Shares',
+    'Buy Fees & Tax (USD)',
+    'Total Spend (USD)',
+    'Sell Fees & Tax (USD)',
+    'Break-Even Sell Price (USD)',
     'Why I Bought',
     'Tags',
     'Est. Sell Date (ISO)',
@@ -320,14 +326,27 @@ export function tradesToCsv(trades: Trade[]): string {
     'Exit Condition',
     'Sell Date (ISO)',
     'Sell Price (USD)',
-    'Realized Return %',
+    'Clean Return %',
+    'Clean Profit (USD)',
     'Sell Reflection',
   ];
 
   const rows = trades.map((t) => {
+    const comparePrice = t.status === 'closed' && t.sellPrice !== null ? t.sellPrice : t.buyPrice;
+    const pnl = calculatePnl(
+      t.buyPrice,
+      comparePrice,
+      t.shares,
+      t.buyFees ?? null,
+      t.sellFees ?? null
+    );
     const realizedPct =
       t.status === 'closed' && t.sellPrice !== null
-        ? calculatePnl(t.buyPrice, t.sellPrice, t.shares).changePercent.toFixed(2)
+        ? pnl.changePercent.toFixed(2)
+        : '';
+    const realizedDollar =
+      t.status === 'closed' && t.sellPrice !== null && pnl.dollarPnl !== null
+        ? pnl.dollarPnl.toFixed(2)
         : '';
     return [
       t.symbol,
@@ -338,6 +357,10 @@ export function tradesToCsv(trades: Trade[]): string {
       t.marketPriceAtBuy !== null ? t.marketPriceAtBuy.toFixed(2) : '',
       t.priceSource,
       t.shares ?? '',
+      t.buyFees ? t.buyFees.toFixed(2) : '',
+      pnl.totalSpend !== null ? pnl.totalSpend.toFixed(2) : '',
+      t.sellFees ? t.sellFees.toFixed(2) : '',
+      pnl.breakEvenSellPrice !== null ? pnl.breakEvenSellPrice.toFixed(2) : '',
       t.buyReason,
       t.thesisTags.join('; '),
       new Date(t.estimatedSellAt).toISOString(),
@@ -347,6 +370,7 @@ export function tradesToCsv(trades: Trade[]): string {
       t.sellAt !== null ? new Date(t.sellAt).toISOString() : '',
       t.sellPrice !== null ? t.sellPrice.toFixed(2) : '',
       realizedPct,
+      realizedDollar,
       t.sellReflection ?? '',
     ]
       .map(csvEscape)

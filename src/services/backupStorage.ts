@@ -199,7 +199,7 @@ export function getAppVersionInfo(): AppVersionInfo {
   const buildLabel =
     typeof extra.buildLabel === 'string' ? extra.buildLabel : 'local';
   const schemaVersion =
-    typeof extra.schemaVersion === 'number' ? extra.schemaVersion : 2;
+    typeof extra.schemaVersion === 'number' ? extra.schemaVersion : 3;
 
   return {
     version: Constants.expoConfig?.version ?? '1.0.1',

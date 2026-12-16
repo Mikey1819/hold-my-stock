@@ -29,7 +29,14 @@ import {
   type StockSearchResult,
 } from '@/types/trade';
 import { formatCurrency, formatDateShort, formatPercent } from '@/utils/format';
-import { addMonths, normalizeUsTicker, parseNumericInput, roundPrice } from '@/utils/pricing';
+import {
+  addMonths,
+  calculateBreakEvenPrice,
+  deriveFeesFromTotalSpend,
+  normalizeUsTicker,
+  parseNumericInput,
+  roundPrice,
+} from '@/utils/pricing';
 
 const KNOWN_TICKER_META: Record<string, StockSearchResult> = {
   AAPL: { symbol: 'AAPL', name: 'Apple Inc.', exchange: 'NASDAQ', type: 'EQUITY' },
@@ -83,8 +90,24 @@ export default function LogBuyScreen() {
   const [upcomingPreview, setUpcomingPreview] = useState<StockEvent | null>(null);
   const lookupSeqRef = useRef(0);
 
-  // Position & Thesis
+  // Position, Fees/Tax & Thesis
   const [sharesText, setSharesText] = useState('');
+  const [buyFeesText, setBuyFeesText] = useState('');
+  const [totalSpendText, setTotalSpendText] = useState('');
+  const [sellFeesText, setSellFeesText] = useState('');
+  const [spendSyncSource, setSpendSyncSource] = useState<'fees' | 'total'>('fees');
+  const spendStateRef = useRef({
+    sharesText: '',
+    spendSyncSource: 'fees' as 'fees' | 'total',
+    buyFeesText: '',
+    totalSpendText: '',
+  });
+  spendStateRef.current = {
+    sharesText,
+    spendSyncSource,
+    buyFeesText,
+    totalSpendText,
+  };
   const [buyReason, setBuyReason] = useState('');
   const [selectedTags, setSelectedTags] = useState<string[]>([]);
 
@@ -148,8 +171,25 @@ export default function LogBuyScreen() {
         const result = await fetchPriceAtTimestamp(symbol, timestampMs);
         if (seq !== lookupSeqRef.current) return;
         setPriceLookup(result);
-        setBuyPriceText(result.price.toFixed(2));
+        const nextPriceStr = result.price.toFixed(2);
+        setBuyPriceText(nextPriceStr);
         setManualPriceOverride(false);
+        const st = spendStateRef.current;
+        const sh = st.sharesText.trim() ? parseNumericInput(st.sharesText) : null;
+        if (sh !== null && Number.isFinite(sh) && sh > 0) {
+          if (st.spendSyncSource === 'fees' && st.buyFeesText.trim()) {
+            const bf = parseNumericInput(st.buyFeesText);
+            if (Number.isFinite(bf) && bf >= 0) {
+              setTotalSpendText(roundPrice(result.price * sh + bf).toFixed(2));
+            }
+          } else if (st.spendSyncSource === 'total' && st.totalSpendText.trim()) {
+            const tot = parseNumericInput(st.totalSpendText);
+            const implied = deriveFeesFromTotalSpend(tot, result.price, sh);
+            if (implied !== null) {
+              setBuyFeesText(implied > 0 ? implied.toFixed(2) : '');
+            }
+          }
+        }
         if (allowAutoTarget && settings.defaultTargetUpsidePct !== null) {
           const suggested = roundPrice(
             result.price * (1 + settings.defaultTargetUpsidePct / 100)
@@ -211,9 +251,109 @@ export default function LogBuyScreen() {
     handleBuyAtChange(nextMs);
   };
 
+  const syncSpendForPriceAndShares = useCallback(
+    (
+      nextPriceStr: string,
+      nextSharesStr: string,
+      source: 'fees' | 'total',
+      curBuyFeesStr: string,
+      curTotalSpendStr: string
+    ) => {
+      const bp = parseNumericInput(nextPriceStr);
+      const sh = nextSharesStr.trim() ? parseNumericInput(nextSharesStr) : null;
+      if (
+        !Number.isFinite(bp) ||
+        bp <= 0 ||
+        sh === null ||
+        !Number.isFinite(sh) ||
+        sh <= 0
+      ) {
+        return;
+      }
+      if (source === 'fees') {
+        if (curBuyFeesStr.trim()) {
+          const bf = parseNumericInput(curBuyFeesStr);
+          if (Number.isFinite(bf) && bf >= 0) {
+            setTotalSpendText(roundPrice(bp * sh + bf).toFixed(2));
+          }
+        }
+      } else if (curTotalSpendStr.trim()) {
+        const tot = parseNumericInput(curTotalSpendStr);
+        const implied = deriveFeesFromTotalSpend(tot, bp, sh);
+        if (implied !== null) {
+          setBuyFeesText(implied > 0 ? implied.toFixed(2) : '');
+        }
+      }
+    },
+    []
+  );
+
   const handlePriceManualEdit = (val: string) => {
     setBuyPriceText(val);
     setManualPriceOverride(true);
+    syncSpendForPriceAndShares(
+      val,
+      sharesText,
+      spendSyncSource,
+      buyFeesText,
+      totalSpendText
+    );
+  };
+
+  const handleSharesChange = (val: string) => {
+    setSharesText(val);
+    syncSpendForPriceAndShares(
+      buyPriceText,
+      val,
+      spendSyncSource,
+      buyFeesText,
+      totalSpendText
+    );
+  };
+
+  const handleBuyFeesChange = (val: string) => {
+    setBuyFeesText(val);
+    setSpendSyncSource('fees');
+    const bp = parseNumericInput(buyPriceText);
+    const sh = sharesText.trim() ? parseNumericInput(sharesText) : null;
+    if (
+      Number.isFinite(bp) &&
+      bp > 0 &&
+      sh !== null &&
+      Number.isFinite(sh) &&
+      sh > 0
+    ) {
+      if (!val.trim()) {
+        setTotalSpendText('');
+      } else {
+        const bf = parseNumericInput(val);
+        if (Number.isFinite(bf) && bf >= 0) {
+          setTotalSpendText(roundPrice(bp * sh + bf).toFixed(2));
+        }
+      }
+    }
+  };
+
+  const handleTotalSpendChange = (val: string) => {
+    setTotalSpendText(val);
+    setSpendSyncSource('total');
+    if (!val.trim()) {
+      setBuyFeesText('');
+      return;
+    }
+    const bp = parseNumericInput(buyPriceText);
+    const sh = sharesText.trim() ? parseNumericInput(sharesText) : null;
+    if (
+      Number.isFinite(bp) &&
+      bp > 0 &&
+      sh !== null &&
+      Number.isFinite(sh) &&
+      sh > 0
+    ) {
+      const tot = parseNumericInput(val);
+      const implied = deriveFeesFromTotalSpend(tot, bp, sh);
+      setBuyFeesText(implied !== null && implied > 0 ? implied.toFixed(2) : '');
+    }
   };
 
   const handleResyncPrice = () => {
@@ -247,6 +387,10 @@ export default function LogBuyScreen() {
     setPriceError(null);
     setUpcomingPreview(null);
     setSharesText('');
+    setBuyFeesText('');
+    setTotalSpendText('');
+    setSellFeesText('');
+    setSpendSyncSource('fees');
     setBuyReason('');
     setSelectedTags([]);
     setEstimatedSellAt(addMonths(now, defaultPresetObj.months));
@@ -265,6 +409,15 @@ export default function LogBuyScreen() {
   const parsedTarget = targetPriceText.trim()
     ? parseNumericInput(targetPriceText)
     : null;
+  const parsedBuyFees = buyFeesText.trim()
+    ? parseNumericInput(buyFeesText)
+    : null;
+  const parsedTotalSpendInput = totalSpendText.trim()
+    ? parseNumericInput(totalSpendText)
+    : null;
+  const parsedSellFees = sellFeesText.trim()
+    ? parseNumericInput(sellFeesText)
+    : null;
 
   const estimatedTotalCost =
     Number.isFinite(parsedBuyPrice) &&
@@ -272,7 +425,42 @@ export default function LogBuyScreen() {
     parsedShares !== null &&
     Number.isFinite(parsedShares) &&
     parsedShares > 0
-      ? parsedBuyPrice * parsedShares
+      ? roundPrice(parsedBuyPrice * parsedShares)
+      : null;
+
+  const totalSpendBelowCost =
+    spendSyncSource === 'total' &&
+    estimatedTotalCost !== null &&
+    parsedTotalSpendInput !== null &&
+    Number.isFinite(parsedTotalSpendInput) &&
+    parsedTotalSpendInput < estimatedTotalCost - 0.005;
+
+  const effectiveBuyFees =
+    parsedBuyFees !== null && Number.isFinite(parsedBuyFees) && parsedBuyFees > 0
+      ? roundPrice(parsedBuyFees)
+      : 0;
+  const effectiveSellFees =
+    parsedSellFees !== null && Number.isFinite(parsedSellFees) && parsedSellFees > 0
+      ? roundPrice(parsedSellFees)
+      : 0;
+  const computedTotalSpend =
+    estimatedTotalCost !== null
+      ? roundPrice(estimatedTotalCost + effectiveBuyFees)
+      : null;
+  const breakEvenSellPrice =
+    !isWatching && estimatedTotalCost !== null && parsedShares !== null
+      ? calculateBreakEvenPrice(
+          parsedBuyPrice,
+          parsedShares,
+          effectiveBuyFees,
+          effectiveSellFees
+        )
+      : null;
+  const breakEvenLiftPct =
+    breakEvenSellPrice !== null &&
+    Number.isFinite(parsedBuyPrice) &&
+    parsedBuyPrice > 0
+      ? ((breakEvenSellPrice - parsedBuyPrice) / parsedBuyPrice) * 100
       : null;
 
   const targetUpsidePct =
@@ -307,6 +495,39 @@ export default function LogBuyScreen() {
       Alert.alert('Invalid shares', 'Shares must be a positive number (or leave blank).');
       return;
     }
+    if (
+      !isWatching &&
+      parsedBuyFees !== null &&
+      (!Number.isFinite(parsedBuyFees) || parsedBuyFees < 0)
+    ) {
+      Alert.alert(
+        'Invalid buy fees & tax',
+        'Buy fees & tax must be zero or a positive USD amount.'
+      );
+      return;
+    }
+    if (!isWatching && totalSpendBelowCost) {
+      Alert.alert(
+        'Total spend is below stock cost',
+        `Total spend (${formatCurrency(
+          parsedTotalSpendInput!
+        )}) cannot be less than shares × buy price (${formatCurrency(
+          estimatedTotalCost!
+        )}). Check your buy price, shares, or total spend.`
+      );
+      return;
+    }
+    if (
+      !isWatching &&
+      parsedSellFees !== null &&
+      (!Number.isFinite(parsedSellFees) || parsedSellFees < 0)
+    ) {
+      Alert.alert(
+        'Invalid sell fees & tax',
+        'Estimated sell fees & tax must be zero or a positive USD amount.'
+      );
+      return;
+    }
     if (!buyReason.trim()) {
       Alert.alert(
         isWatching ? 'Why are you watching it?' : 'Why did you buy it?',
@@ -336,6 +557,8 @@ export default function LogBuyScreen() {
         marketPriceAtBuy: priceLookup?.price ?? null,
         priceSource,
         shares: isWatching ? null : parsedShares,
+        buyFees: isWatching ? null : effectiveBuyFees > 0 ? effectiveBuyFees : null,
+        sellFees: isWatching ? null : effectiveSellFees > 0 ? effectiveSellFees : null,
         buyReason: buyReason.trim(),
         thesisTags: selectedTags,
         estimatedSellAt,
@@ -651,7 +874,7 @@ export default function LogBuyScreen() {
                   ]}>
                   <TextInput
                     value={sharesText}
-                    onChangeText={setSharesText}
+                    onChangeText={handleSharesChange}
                     placeholder="e.g. 10"
                     placeholderTextColor={c.textMuted}
                     keyboardType="decimal-pad"
@@ -703,13 +926,157 @@ export default function LogBuyScreen() {
             </Text>
           )}
 
-          {estimatedTotalCost !== null && (
-            <Text style={[styles.costLine, { color: c.textSecondary }]}>
-              Position size:{' '}
-              <Text style={{ color: c.text, fontWeight: '700' }}>
-                {formatCurrency(estimatedTotalCost)}
+          {/* Fees, Tax & Total Spend (optional, 2-way synced) */}
+          {!isWatching && (
+            <View style={[styles.feesBox, { borderTopColor: c.border }]}>
+              <Text style={[styles.feesHeading, { color: c.textSecondary }]}>
+                FEES, TAX & TOTAL SPEND (OPTIONAL)
               </Text>
-            </Text>
+
+              <View style={styles.twoColRow}>
+                <View style={{ flex: 1, minWidth: 0 }}>
+                  <Text style={[styles.fieldLabel, { color: c.textSecondary }]}>
+                    Buy Fees & Tax ($)
+                  </Text>
+                  <View
+                    style={[
+                      styles.priceInputWrap,
+                      { backgroundColor: c.surfaceAlt, borderColor: c.border },
+                    ]}>
+                    <Text style={[styles.prefixDollar, { color: c.textMuted }]}>
+                      $
+                    </Text>
+                    <TextInput
+                      value={buyFeesText}
+                      onChangeText={handleBuyFeesChange}
+                      placeholder="0.00"
+                      placeholderTextColor={c.textMuted}
+                      keyboardType="decimal-pad"
+                      style={[styles.numInput, { color: c.text }]}
+                    />
+                  </View>
+                </View>
+
+                <View style={{ flex: 1.15, minWidth: 0 }}>
+                  <Text style={[styles.fieldLabel, { color: c.textSecondary }]}>
+                    Total Spend incl. Tax ($)
+                  </Text>
+                  <View
+                    style={[
+                      styles.priceInputWrap,
+                      {
+                        backgroundColor: c.surfaceAlt,
+                        borderColor: totalSpendBelowCost ? c.loss : c.border,
+                      },
+                    ]}>
+                    <Text style={[styles.prefixDollar, { color: c.textMuted }]}>
+                      $
+                    </Text>
+                    <TextInput
+                      value={totalSpendText}
+                      onChangeText={handleTotalSpendChange}
+                      placeholder={
+                        estimatedTotalCost !== null
+                          ? estimatedTotalCost.toFixed(2)
+                          : '0.00'
+                      }
+                      placeholderTextColor={c.textMuted}
+                      keyboardType="decimal-pad"
+                      style={[styles.numInput, { color: c.text }]}
+                    />
+                  </View>
+                </View>
+              </View>
+
+              {totalSpendBelowCost && estimatedTotalCost !== null && (
+                <Text style={[styles.statusHint, { color: c.loss }]}>
+                  Total spend is below stock subtotal ({formatCurrency(estimatedTotalCost)}) — check buy price or shares.
+                </Text>
+              )}
+
+              <View>
+                <View style={styles.feeLabelRow}>
+                  <Text style={[styles.fieldLabel, { color: c.textSecondary, marginBottom: 0 }]}>
+                    Est. Sell Fees & Tax ($)
+                  </Text>
+                  {effectiveBuyFees > 0 && (
+                    <Pressable
+                      onPress={() => setSellFeesText(effectiveBuyFees.toFixed(2))}
+                      style={[styles.sameFeeChip, { backgroundColor: c.accentSoft }]}>
+                      <Text style={[styles.sameFeeText, { color: c.accent }]}>
+                        Same as buy ({formatCurrency(effectiveBuyFees)})
+                      </Text>
+                    </Pressable>
+                  )}
+                </View>
+                <View
+                  style={[
+                    styles.priceInputWrap,
+                    { backgroundColor: c.surfaceAlt, borderColor: c.border, marginTop: 5 },
+                  ]}>
+                  <Text style={[styles.prefixDollar, { color: c.textMuted }]}>
+                    $
+                  </Text>
+                  <TextInput
+                    value={sellFeesText}
+                    onChangeText={setSellFeesText}
+                    placeholder="0.00 (brokerage, SEC/stamp tax when selling)"
+                    placeholderTextColor={c.textMuted}
+                    keyboardType="decimal-pad"
+                    style={[styles.numInput, { color: c.text, fontSize: 14 }]}
+                  />
+                </View>
+              </View>
+
+              {computedTotalSpend !== null && breakEvenSellPrice !== null && (
+                <View
+                  style={[
+                    styles.breakEvenBanner,
+                    {
+                      backgroundColor:
+                        effectiveBuyFees + effectiveSellFees > 0
+                          ? c.warningBg
+                          : c.surfaceAlt,
+                      borderColor:
+                        effectiveBuyFees + effectiveSellFees > 0
+                          ? c.warning
+                          : c.border,
+                    },
+                  ]}>
+                  <View style={styles.breakEvenTopRow}>
+                    <Text style={[styles.costLine, { color: c.textSecondary }]}>
+                      Total spend:{' '}
+                      <Text style={{ color: c.text, fontWeight: '800' }}>
+                        {formatCurrency(computedTotalSpend)}
+                      </Text>
+                    </Text>
+                    {effectiveBuyFees + effectiveSellFees > 0 && (
+                      <Text style={[styles.costLine, { color: c.textSecondary }]}>
+                        Total tax/fees:{' '}
+                        <Text style={{ color: c.text, fontWeight: '700' }}>
+                          {formatCurrency(roundPrice(effectiveBuyFees + effectiveSellFees))}
+                        </Text>
+                      </Text>
+                    )}
+                  </View>
+                  <Text
+                    style={[
+                      styles.breakEvenHeadline,
+                      {
+                        color:
+                          effectiveBuyFees + effectiveSellFees > 0
+                            ? c.warning
+                            : c.text,
+                      },
+                    ]}>
+                    Sell above {formatCurrency(breakEvenSellPrice)} to make clean profit
+                    {breakEvenLiftPct !== null && breakEvenLiftPct > 0.005
+                      ? ` (+${breakEvenLiftPct.toFixed(2)}% above buy)`
+                      : ''}
+                  </Text>
+                </View>
+              )}
+            </View>
           )}
         </View>
 
@@ -1134,6 +1501,49 @@ const styles = StyleSheet.create({
   },
   costLine: {
     fontSize: 12,
+    fontVariant: ['tabular-nums'],
+  },
+  feesBox: {
+    paddingTop: 11,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    gap: 9,
+  },
+  feesHeading: {
+    fontSize: 10,
+    fontWeight: '800',
+    letterSpacing: 0.7,
+  },
+  feeLabelRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  sameFeeChip: {
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 6,
+  },
+  sameFeeText: {
+    fontSize: 11,
+    fontWeight: '700',
+  },
+  breakEvenBanner: {
+    borderRadius: 10,
+    borderWidth: StyleSheet.hairlineWidth,
+    padding: 10,
+    gap: 4,
+  },
+  breakEvenTopRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    justifyContent: 'space-between',
+    gap: 6,
+  },
+  breakEvenHeadline: {
+    fontSize: 13,
+    fontWeight: '800',
+    fontVariant: ['tabular-nums'],
   },
   textArea: {
     borderRadius: 10,

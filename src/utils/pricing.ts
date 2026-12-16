@@ -177,39 +177,149 @@ export function roundPrice(value: number): number {
 
 export interface PnlSummary {
   changePerShare: number;
-  changePercent: number;
-  costBasis: number | null;
-  currentValue: number | null;
-  dollarPnl: number | null;
+  changePercent: number; // Clean/net return % (on totalSpend) when shares & fees exist; else price %
+  grossChangePercent: number;
+  costBasis: number | null; // Stock subtotal (buyPrice * shares)
+  totalSpend: number | null; // Total out-of-pocket spend (buyPrice * shares + buyFees)
+  buyFees: number;
+  sellFees: number;
+  totalFees: number;
+  hasFees: boolean;
+  currentValue: number | null; // Gross market value (currentPrice * shares)
+  netProceeds: number | null; // Net proceeds after sell fees/tax (currentValue - sellFees)
+  dollarPnl: number | null; // Clean/net profit after buy & sell fees/tax
+  grossDollarPnl: number | null; // Stock-only profit before fees/tax
+  effectiveCostPerShare: number; // totalSpend / shares (or buyPrice when no shares)
+  breakEvenSellPrice: number | null; // Minimum sell price/share to reach clean profit >= $0 after ALL fees & tax
+  neededToBreakEvenPerShare: number | null; // Extra $/share needed from currentPrice to break even (0 if already profitable)
+  neededToBreakEvenPercent: number | null; // % gain needed from currentPrice to break even (0 if already profitable)
+  isAboveBreakEven: boolean;
+}
+
+function sanitizeFee(fee: number | null | undefined): number {
+  return typeof fee === 'number' && Number.isFinite(fee) && fee > 0 ? fee : 0;
+}
+
+/**
+ * Computes the minimum sell price per share needed to achieve clean profit (>= $0)
+ * after covering buy-side fees/tax AND estimated/actual sell-side fees/tax.
+ * Rounds UP to the nearest cent so selling at the displayed price never loses a penny to rounding.
+ */
+export function calculateBreakEvenPrice(
+  buyPrice: number,
+  shares: number | null,
+  buyFees: number | null = null,
+  sellFees: number | null = null
+): number | null {
+  if (!Number.isFinite(buyPrice) || buyPrice <= 0) return null;
+  if (shares === null || !Number.isFinite(shares) || shares <= 0) return null;
+  const fBuy = sanitizeFee(buyFees);
+  const fSell = sanitizeFee(sellFees);
+  if (fBuy === 0 && fSell === 0) return roundPrice(buyPrice);
+  const raw = (buyPrice * shares + fBuy + fSell) / shares;
+  return Math.ceil((raw - 1e-9) * 100) / 100;
+}
+
+/**
+ * Given a broker receipt's Total Spend (incl. fees & tax), derives the implied Buy Fees & Tax ($).
+ */
+export function deriveFeesFromTotalSpend(
+  totalSpend: number,
+  buyPrice: number,
+  shares: number
+): number | null {
+  if (
+    !Number.isFinite(totalSpend) ||
+    totalSpend <= 0 ||
+    !Number.isFinite(buyPrice) ||
+    buyPrice <= 0 ||
+    !Number.isFinite(shares) ||
+    shares <= 0
+  ) {
+    return null;
+  }
+  const gross = buyPrice * shares;
+  const diff = roundPrice(totalSpend - gross);
+  return diff >= 0 ? diff : null;
 }
 
 export function calculatePnl(
   buyPrice: number,
   currentPrice: number,
-  shares: number | null
+  shares: number | null,
+  buyFees: number | null = null,
+  sellFees: number | null = null
 ): PnlSummary {
+  const fBuy = sanitizeFee(buyFees);
+  const fSell = sanitizeFee(sellFees);
+  const totalFees = roundPrice(fBuy + fSell);
+  const hasFees = totalFees > 0;
+
   const changePerShare = currentPrice - buyPrice;
-  const changePercent = buyPrice > 0 ? (changePerShare / buyPrice) * 100 : 0;
+  const grossChangePercent = buyPrice > 0 ? (changePerShare / buyPrice) * 100 : 0;
 
   if (shares !== null && shares > 0) {
     const costBasis = buyPrice * shares;
+    const totalSpend = costBasis + fBuy;
     const currentValue = currentPrice * shares;
-    const dollarPnl = currentValue - costBasis;
+    const netProceeds = currentValue - fSell;
+    const grossDollarPnl = currentValue - costBasis;
+    const dollarPnl = netProceeds - totalSpend;
+    const changePercent = totalSpend > 0 ? (dollarPnl / totalSpend) * 100 : grossChangePercent;
+    const effectiveCostPerShare = roundPrice(totalSpend / shares);
+    const breakEvenSellPrice = calculateBreakEvenPrice(buyPrice, shares, fBuy, fSell);
+    const isAboveBreakEven =
+      breakEvenSellPrice !== null ? currentPrice >= breakEvenSellPrice - 1e-9 : dollarPnl >= 0;
+    const neededToBreakEvenPerShare =
+      breakEvenSellPrice !== null
+        ? Math.max(0, roundPrice(breakEvenSellPrice - currentPrice))
+        : null;
+    const neededToBreakEvenPercent =
+      neededToBreakEvenPerShare !== null && currentPrice > 0
+        ? (neededToBreakEvenPerShare / currentPrice) * 100
+        : null;
+
     return {
       changePerShare,
       changePercent,
+      grossChangePercent,
       costBasis,
+      totalSpend,
+      buyFees: fBuy,
+      sellFees: fSell,
+      totalFees,
+      hasFees,
       currentValue,
+      netProceeds,
       dollarPnl,
+      grossDollarPnl,
+      effectiveCostPerShare,
+      breakEvenSellPrice,
+      neededToBreakEvenPerShare,
+      neededToBreakEvenPercent,
+      isAboveBreakEven,
     };
   }
 
   return {
     changePerShare,
-    changePercent,
+    changePercent: grossChangePercent,
+    grossChangePercent,
     costBasis: null,
+    totalSpend: null,
+    buyFees: fBuy,
+    sellFees: fSell,
+    totalFees,
+    hasFees,
     currentValue: null,
+    netProceeds: null,
     dollarPnl: null,
+    grossDollarPnl: null,
+    effectiveCostPerShare: buyPrice,
+    breakEvenSellPrice: null,
+    neededToBreakEvenPerShare: null,
+    neededToBreakEvenPercent: null,
+    isAboveBreakEven: currentPrice >= buyPrice,
   };
 }
 

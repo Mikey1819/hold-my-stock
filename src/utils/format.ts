@@ -69,6 +69,8 @@ export interface ReceiptTradeLike {
   buyAt: number;
   buyPrice: number;
   shares: number | null;
+  buyFees?: number | null;
+  sellFees?: number | null;
   buyReason: string;
   thesisTags: string[];
   estimatedSellAt: number;
@@ -106,6 +108,24 @@ export function formatTradeReceipt(
     lines.push(
       `Bought: ${formatCurrency(trade.buyPrice)} on ${formatDateTime(trade.buyAt)}${sharesSuffix}`
     );
+    const buyFeeVal =
+      typeof trade.buyFees === 'number' && trade.buyFees > 0 ? trade.buyFees : 0;
+    const sellFeeVal =
+      typeof trade.sellFees === 'number' && trade.sellFees > 0 ? trade.sellFees : 0;
+    if (trade.shares !== null && trade.shares > 0 && (buyFeeVal > 0 || sellFeeVal > 0)) {
+      const totalSpend = trade.buyPrice * trade.shares + buyFeeVal;
+      const breakEven =
+        Math.ceil(((trade.buyPrice * trade.shares + buyFeeVal + sellFeeVal) / trade.shares - 1e-9) * 100) /
+        100;
+      if (!hideAmounts) {
+        lines.push(
+          `Total Spend (incl. fees & tax): ${formatCurrency(totalSpend)} (Buy fees ${formatCurrency(buyFeeVal)}${
+            sellFeeVal > 0 ? `, Est. sell fees ${formatCurrency(sellFeeVal)}` : ''
+          })`
+        );
+      }
+      lines.push(`Break-Even Sell Price (after fees & tax): ${formatCurrency(breakEven)}`);
+    }
     lines.push(`Why I bought: ${trade.buyReason}`);
   }
 
@@ -124,18 +144,29 @@ export function formatTradeReceipt(
   }
 
   if (trade.status === 'closed' && trade.sellPrice !== null) {
+    const buyFeeVal =
+      typeof trade.buyFees === 'number' && trade.buyFees > 0 ? trade.buyFees : 0;
+    const sellFeeVal =
+      typeof trade.sellFees === 'number' && trade.sellFees > 0 ? trade.sellFees : 0;
+    const hasShares = trade.shares !== null && trade.shares > 0;
+    const totalSpend = hasShares ? trade.buyPrice * trade.shares! + buyFeeVal : 0;
+    const cleanDollar = hasShares
+      ? trade.sellPrice * trade.shares! - sellFeeVal - totalSpend
+      : null;
     const pct =
-      trade.buyPrice > 0
-        ? ((trade.sellPrice - trade.buyPrice) / trade.buyPrice) * 100
-        : 0;
+      hasShares && totalSpend > 0 && cleanDollar !== null
+        ? (cleanDollar / totalSpend) * 100
+        : trade.buyPrice > 0
+          ? ((trade.sellPrice - trade.buyPrice) / trade.buyPrice) * 100
+          : 0;
     const dollarSuffix =
-      !hideAmounts && trade.shares !== null && trade.shares > 0
-        ? ` (${formatCurrency((trade.sellPrice - trade.buyPrice) * trade.shares, true)})`
+      !hideAmounts && cleanDollar !== null
+        ? ` (${formatCurrency(cleanDollar, true)}${buyFeeVal + sellFeeVal > 0 ? ' net' : ''})`
         : '';
     lines.push(
       `Sold: ${formatCurrency(trade.sellPrice)}${
         trade.sellAt ? ` on ${formatDateShort(trade.sellAt)}` : ''
-      } · Return ${formatPercent(pct)}${dollarSuffix}`
+      } · Clean Return ${formatPercent(pct)}${dollarSuffix}`
     );
     if (trade.sellReflection) {
       lines.push(`Reflection: ${trade.sellReflection}`);

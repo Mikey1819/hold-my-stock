@@ -63,10 +63,13 @@ import { formatFreshnessBadge } from '@/utils/marketCache';
 import {
   addMonths,
   calculateAveragedPosition,
+  calculateBreakEvenPrice,
   calculatePnl,
+  deriveFeesFromTotalSpend,
   getDaysHeld,
   getSellCountdown,
   parseNumericInput,
+  roundPrice,
 } from '@/utils/pricing';
 
 const QUICK_CHECKIN_PROMPTS = [
@@ -117,6 +120,7 @@ export default function TradeDetailScreen() {
   const [closeModalVisible, setCloseModalVisible] = useState(false);
   const [sellAt, setSellAt] = useState<number>(() => Date.now());
   const [sellPriceText, setSellPriceText] = useState('');
+  const [sellFeesText, setSellFeesText] = useState('');
   const [sellReflection, setSellReflection] = useState('');
   const [syncingSellPrice, setSyncingSellPrice] = useState(false);
   const [sellSyncHint, setSellSyncHint] = useState<string | null>(null);
@@ -127,6 +131,10 @@ export default function TradeDetailScreen() {
   const [draftBuyPrice, setDraftBuyPrice] = useState('');
   const [draftMarketPriceAtBuy, setDraftMarketPriceAtBuy] = useState<number | null>(null);
   const [draftShares, setDraftShares] = useState('');
+  const [draftBuyFees, setDraftBuyFees] = useState('');
+  const [draftTotalSpend, setDraftTotalSpend] = useState('');
+  const [draftSellFees, setDraftSellFees] = useState('');
+  const [draftSpendSource, setDraftSpendSource] = useState<'fees' | 'total'>('fees');
   const [draftReason, setDraftReason] = useState('');
   const [draftTags, setDraftTags] = useState<string[]>([]);
   const [draftSellAt, setDraftSellAt] = useState<number>(Date.now());
@@ -141,6 +149,7 @@ export default function TradeDetailScreen() {
   const [trancheAt, setTrancheAt] = useState<number>(Date.now());
   const [tranchePriceText, setTranchePriceText] = useState('');
   const [trancheSharesText, setTrancheSharesText] = useState('');
+  const [trancheFeesText, setTrancheFeesText] = useState('');
   const [existingSharesDraft, setExistingSharesDraft] = useState('');
   const [trancheNoteText, setTrancheNoteText] = useState('');
   const [syncingTranchePrice, setSyncingTranchePrice] = useState(false);
@@ -152,6 +161,8 @@ export default function TradeDetailScreen() {
   const [convPriceText, setConvPriceText] = useState('');
   const [convMarketPrice, setConvMarketPrice] = useState<number | null>(null);
   const [convSharesText, setConvSharesText] = useState('');
+  const [convBuyFeesText, setConvBuyFeesText] = useState('');
+  const [convSellFeesText, setConvSellFeesText] = useState('');
   const [convSellAt, setConvSellAt] = useState<number>(() =>
     addMonths(Date.now(), 6)
   );
@@ -255,8 +266,30 @@ export default function TradeDetailScreen() {
   const comparePrice = isClosed ? trade.sellPrice : activeQuote?.price ?? null;
   const pnl =
     !isWatching && comparePrice !== null
-      ? calculatePnl(trade.buyPrice, comparePrice, trade.shares)
+      ? calculatePnl(
+          trade.buyPrice,
+          comparePrice,
+          trade.shares,
+          trade.buyFees ?? null,
+          trade.sellFees ?? null
+        )
       : null;
+  const buyFeesVal = trade.buyFees ?? 0;
+  const sellFeesVal = trade.sellFees ?? 0;
+  const totalFeesVal = roundPrice(buyFeesVal + sellFeesVal);
+  const hasRecordedFees = totalFeesVal > 0;
+  const totalSpendVal =
+    !isWatching && trade.shares !== null
+      ? roundPrice(trade.buyPrice * trade.shares + buyFeesVal)
+      : null;
+  const breakEvenPrice = !isWatching
+    ? calculateBreakEvenPrice(
+        trade.buyPrice,
+        trade.shares,
+        trade.buyFees ?? null,
+        trade.sellFees ?? null
+      )
+    : null;
   const entryGapPct =
     isWatching && comparePrice !== null && trade.buyPrice > 0
       ? ((comparePrice - trade.buyPrice) / trade.buyPrice) * 100
@@ -288,6 +321,7 @@ export default function TradeDetailScreen() {
     setSellPriceText(
       activeQuote ? activeQuote.price.toFixed(2) : trade.buyPrice.toFixed(2)
     );
+    setSellFeesText(trade.sellFees ? trade.sellFees.toFixed(2) : '');
     setSellReflection('');
     setSellSyncHint(activeQuote ? 'Pre-filled with latest US quote' : null);
     setCloseModalVisible(true);
@@ -308,9 +342,24 @@ export default function TradeDetailScreen() {
   };
 
   const parsedSellPreviewPrice = parseNumericInput(sellPriceText);
+  const parsedCloseSellFees = sellFeesText.trim()
+    ? parseNumericInput(sellFeesText)
+    : null;
+  const effectiveCloseSellFees =
+    parsedCloseSellFees !== null &&
+    Number.isFinite(parsedCloseSellFees) &&
+    parsedCloseSellFees > 0
+      ? roundPrice(parsedCloseSellFees)
+      : null;
   const closePnlPreview =
     Number.isFinite(parsedSellPreviewPrice) && parsedSellPreviewPrice > 0
-      ? calculatePnl(trade.buyPrice, parsedSellPreviewPrice, trade.shares)
+      ? calculatePnl(
+          trade.buyPrice,
+          parsedSellPreviewPrice,
+          trade.shares,
+          trade.buyFees ?? null,
+          effectiveCloseSellFees
+        )
       : null;
   const closeAdherencePreview = getExitAdherence({
     ...trade,
@@ -328,9 +377,17 @@ export default function TradeDetailScreen() {
       notify('Enter sell price', 'Please enter a valid sell price in USD.');
       return;
     }
+    if (
+      parsedCloseSellFees !== null &&
+      (!Number.isFinite(parsedCloseSellFees) || parsedCloseSellFees < 0)
+    ) {
+      notify('Invalid sell fees', 'Sell fees & tax must be zero or positive.');
+      return;
+    }
     await markTradeClosed(trade.id, {
       sellAt,
       sellPrice: price,
+      sellFees: effectiveCloseSellFees,
       sellReflection,
     });
     setCloseModalVisible(false);
@@ -341,6 +398,14 @@ export default function TradeDetailScreen() {
     setDraftBuyPrice(trade.buyPrice.toFixed(2));
     setDraftMarketPriceAtBuy(trade.marketPriceAtBuy);
     setDraftShares(trade.shares !== null ? String(trade.shares) : '');
+    setDraftBuyFees(trade.buyFees ? trade.buyFees.toFixed(2) : '');
+    setDraftTotalSpend(
+      trade.shares !== null
+        ? roundPrice(trade.buyPrice * trade.shares + (trade.buyFees ?? 0)).toFixed(2)
+        : ''
+    );
+    setDraftSellFees(trade.sellFees ? trade.sellFees.toFixed(2) : '');
+    setDraftSpendSource('fees');
     setDraftReason(trade.buyReason);
     setDraftTags([...trade.thesisTags]);
     setDraftSellAt(trade.estimatedSellAt);
@@ -353,13 +418,130 @@ export default function TradeDetailScreen() {
     setEditModalVisible(true);
   };
 
+  const syncDraftSpend = (
+    nextPriceStr: string,
+    nextSharesStr: string,
+    source: 'fees' | 'total',
+    curBuyFeesStr: string,
+    curTotalSpendStr: string
+  ) => {
+    const bp = parseNumericInput(nextPriceStr);
+    const sh = nextSharesStr.trim() ? parseNumericInput(nextSharesStr) : null;
+    if (
+      !Number.isFinite(bp) ||
+      bp <= 0 ||
+      sh === null ||
+      !Number.isFinite(sh) ||
+      sh <= 0
+    ) {
+      return;
+    }
+    if (source === 'fees') {
+      const bf = curBuyFeesStr.trim() ? parseNumericInput(curBuyFeesStr) : 0;
+      if (Number.isFinite(bf) && bf >= 0) {
+        setDraftTotalSpend(roundPrice(bp * sh + bf).toFixed(2));
+      }
+    } else if (curTotalSpendStr.trim()) {
+      const tot = parseNumericInput(curTotalSpendStr);
+      const implied = deriveFeesFromTotalSpend(tot, bp, sh);
+      if (implied !== null) {
+        setDraftBuyFees(implied > 0 ? implied.toFixed(2) : '');
+      }
+    }
+  };
+
+  const handleDraftBuyPriceChange = (val: string) => {
+    setDraftBuyPrice(val);
+    syncDraftSpend(val, draftShares, draftSpendSource, draftBuyFees, draftTotalSpend);
+  };
+
+  const handleDraftSharesChange = (val: string) => {
+    setDraftShares(val);
+    syncDraftSpend(draftBuyPrice, val, draftSpendSource, draftBuyFees, draftTotalSpend);
+  };
+
+  const handleDraftBuyFeesChange = (val: string) => {
+    setDraftBuyFees(val);
+    setDraftSpendSource('fees');
+    const bp = parseNumericInput(draftBuyPrice);
+    const sh = draftShares.trim() ? parseNumericInput(draftShares) : null;
+    if (
+      Number.isFinite(bp) &&
+      bp > 0 &&
+      sh !== null &&
+      Number.isFinite(sh) &&
+      sh > 0
+    ) {
+      const bf = val.trim() ? parseNumericInput(val) : 0;
+      if (Number.isFinite(bf) && bf >= 0) {
+        setDraftTotalSpend(roundPrice(bp * sh + bf).toFixed(2));
+      }
+    }
+  };
+
+  const handleDraftTotalSpendChange = (val: string) => {
+    setDraftTotalSpend(val);
+    setDraftSpendSource('total');
+    if (!val.trim()) {
+      setDraftBuyFees('');
+      return;
+    }
+    const bp = parseNumericInput(draftBuyPrice);
+    const sh = draftShares.trim() ? parseNumericInput(draftShares) : null;
+    if (
+      Number.isFinite(bp) &&
+      bp > 0 &&
+      sh !== null &&
+      Number.isFinite(sh) &&
+      sh > 0
+    ) {
+      const tot = parseNumericInput(val);
+      const implied = deriveFeesFromTotalSpend(tot, bp, sh);
+      setDraftBuyFees(implied !== null && implied > 0 ? implied.toFixed(2) : '');
+    }
+  };
+
+  const draftBpNum = parseNumericInput(draftBuyPrice);
+  const draftShNum = draftShares.trim() ? parseNumericInput(draftShares) : null;
+  const draftStockSubtotal =
+    Number.isFinite(draftBpNum) &&
+    draftBpNum > 0 &&
+    draftShNum !== null &&
+    Number.isFinite(draftShNum) &&
+    draftShNum > 0
+      ? roundPrice(draftBpNum * draftShNum)
+      : null;
+  const draftTotalSpendNum = draftTotalSpend.trim()
+    ? parseNumericInput(draftTotalSpend)
+    : null;
+  const draftTotalSpendBelowCost =
+    draftSpendSource === 'total' &&
+    draftStockSubtotal !== null &&
+    draftTotalSpendNum !== null &&
+    Number.isFinite(draftTotalSpendNum) &&
+    draftTotalSpendNum < draftStockSubtotal - 0.005;
+  const draftBuyFeesNum = draftBuyFees.trim() ? parseNumericInput(draftBuyFees) : 0;
+  const draftSellFeesNum = draftSellFees.trim() ? parseNumericInput(draftSellFees) : 0;
+  const draftBreakEvenPreview =
+    !isWatching &&
+    draftStockSubtotal !== null &&
+    draftShNum !== null &&
+    Number.isFinite(draftBuyFeesNum) &&
+    draftBuyFeesNum >= 0 &&
+    Number.isFinite(draftSellFeesNum) &&
+    draftSellFeesNum >= 0
+      ? calculateBreakEvenPrice(draftBpNum, draftShNum, draftBuyFeesNum, draftSellFeesNum)
+      : null;
+
   const handleSyncEditPriceToTime = async (targetMs: number = draftBuyAt) => {
     setSyncingEditPrice(true);
     setEditSyncHint(null);
     try {
       const res = await fetchPriceAtTimestamp(trade.symbol, targetMs);
-      setDraftBuyPrice(res.price.toFixed(2));
+      const nextStr = res.price.toFixed(2);
+      setDraftBuyPrice(nextStr);
       setDraftMarketPriceAtBuy(res.price);
+      syncDraftSpend(nextStr, draftShares, draftSpendSource, draftBuyFees, draftTotalSpend);
       setEditSyncHint(`Synced · ${res.note}`);
     } catch {
       setEditSyncHint('Could not fetch historical price — enter manually.');
@@ -390,6 +572,37 @@ export default function TradeDetailScreen() {
       notify('Invalid shares', 'Shares must be a positive number (or blank).');
       return;
     }
+    const parsedDraftBuyFees = draftBuyFees.trim()
+      ? parseNumericInput(draftBuyFees)
+      : null;
+    if (
+      !isWatching &&
+      parsedDraftBuyFees !== null &&
+      (!Number.isFinite(parsedDraftBuyFees) || parsedDraftBuyFees < 0)
+    ) {
+      notify('Invalid buy fees', 'Buy fees & tax must be zero or positive.');
+      return;
+    }
+    if (!isWatching && draftTotalSpendBelowCost) {
+      notify(
+        'Total spend is below stock cost',
+        `Total spend cannot be less than shares × buy price (${formatCurrency(
+          draftStockSubtotal!
+        )}).`
+      );
+      return;
+    }
+    const parsedDraftSellFees = draftSellFees.trim()
+      ? parseNumericInput(draftSellFees)
+      : null;
+    if (
+      !isWatching &&
+      parsedDraftSellFees !== null &&
+      (!Number.isFinite(parsedDraftSellFees) || parsedDraftSellFees < 0)
+    ) {
+      notify('Invalid sell fees', 'Est. sell fees & tax must be zero or positive.');
+      return;
+    }
     if (!draftReason.trim()) {
       notify('Reason required', 'Keep your buy thesis non-empty.');
       return;
@@ -410,6 +623,18 @@ export default function TradeDetailScreen() {
       buyPrice: parsedBuyPrice,
       marketPriceAtBuy: draftMarketPriceAtBuy,
       shares: parsedShares,
+      buyFees:
+        isWatching
+          ? null
+          : parsedDraftBuyFees !== null && parsedDraftBuyFees > 0
+            ? roundPrice(parsedDraftBuyFees)
+            : null,
+      sellFees:
+        isWatching
+          ? null
+          : parsedDraftSellFees !== null && parsedDraftSellFees > 0
+            ? roundPrice(parsedDraftSellFees)
+            : null,
       buyReason: draftReason.trim(),
       thesisTags: draftTags,
       estimatedSellAt: draftSellAt,
@@ -426,6 +651,7 @@ export default function TradeDetailScreen() {
       activeQuote ? activeQuote.price.toFixed(2) : trade.buyPrice.toFixed(2)
     );
     setTrancheSharesText('');
+    setTrancheFeesText('');
     setExistingSharesDraft(trade.shares !== null ? String(trade.shares) : '');
     setTrancheNoteText('');
     setTrancheSyncHint(activeQuote ? 'Pre-filled with latest US quote' : null);
@@ -452,12 +678,33 @@ export default function TradeDetailScreen() {
       : parseNumericInput(existingSharesDraft);
   const parsedTrancheShares = parseNumericInput(trancheSharesText);
   const parsedTranchePrice = parseNumericInput(tranchePriceText);
+  const parsedTrancheFees = trancheFeesText.trim()
+    ? parseNumericInput(trancheFeesText)
+    : null;
+  const effectiveTrancheFees =
+    parsedTrancheFees !== null &&
+    Number.isFinite(parsedTrancheFees) &&
+    parsedTrancheFees > 0
+      ? roundPrice(parsedTrancheFees)
+      : 0;
   const averagedPreview = calculateAveragedPosition(
     parsedBaseShares,
     trade.buyPrice,
     parsedTrancheShares,
     parsedTranchePrice
   );
+  const nextAccumulatedBuyFees = roundPrice(buyFeesVal + effectiveTrancheFees);
+  const averagedTotalSpend = averagedPreview
+    ? roundPrice(averagedPreview.totalCostBasis + nextAccumulatedBuyFees)
+    : null;
+  const averagedBreakEven = averagedPreview
+    ? calculateBreakEvenPrice(
+        averagedPreview.newAvgPrice,
+        averagedPreview.totalShares,
+        nextAccumulatedBuyFees,
+        trade.sellFees ?? null
+      )
+    : null;
 
   const handleConfirmAddShares = async () => {
     if (!averagedPreview) {
@@ -469,13 +716,24 @@ export default function TradeDetailScreen() {
       );
       return;
     }
+    if (
+      parsedTrancheFees !== null &&
+      (!Number.isFinite(parsedTrancheFees) || parsedTrancheFees < 0)
+    ) {
+      notify('Invalid tranche fees', 'Fees & tax must be zero or positive.');
+      return;
+    }
 
+    const feeSuffix =
+      effectiveTrancheFees > 0
+        ? ` (+${formatCurrency(effectiveTrancheFees)} tax/fee)`
+        : '';
     const reasonSuffix = trancheNoteText.trim()
       ? ` — ${trancheNoteText.trim()}`
       : '';
     const receipt = `Added +${parsedTrancheShares} sh @ ${formatCurrency(
       parsedTranchePrice
-    )} (${formatDateShort(trancheAt)}) · New avg ${formatCurrency(
+    )}${feeSuffix} (${formatDateShort(trancheAt)}) · New avg ${formatCurrency(
       averagedPreview.newAvgPrice
     )} across ${averagedPreview.totalShares} sh${reasonSuffix}`;
     // Write note BEFORE editTrade so any reactive reload reads the persisted tranche note cleanly
@@ -485,6 +743,7 @@ export default function TradeDetailScreen() {
     await editTrade(trade.id, {
       buyPrice: averagedPreview.newAvgPrice,
       shares: averagedPreview.totalShares,
+      buyFees: nextAccumulatedBuyFees > 0 ? nextAccumulatedBuyFees : null,
       priceSource: 'manual',
     });
     setAddSharesVisible(false);
@@ -497,6 +756,8 @@ export default function TradeDetailScreen() {
     setConvPriceText(initialPrice.toFixed(2));
     setConvMarketPrice(activeQuote ? activeQuote.price : null);
     setConvSharesText('');
+    setConvBuyFeesText('');
+    setConvSellFeesText('');
     setConvSellAt(addMonths(now, settings.defaultSellHorizonMonths));
     setConvRemind(settings.defaultReminderEnabled);
     setConvSyncHint(activeQuote ? 'Pre-filled with latest US quote' : null);
@@ -531,9 +792,27 @@ export default function TradeDetailScreen() {
       notify('Invalid shares', 'Shares must be positive (or leave blank).');
       return;
     }
+    const convBuyFees = convBuyFeesText.trim()
+      ? parseNumericInput(convBuyFeesText)
+      : null;
+    if (convBuyFees !== null && (!Number.isFinite(convBuyFees) || convBuyFees < 0)) {
+      notify('Invalid buy fees', 'Buy fees & tax must be zero or positive.');
+      return;
+    }
+    const convSellFees = convSellFeesText.trim()
+      ? parseNumericInput(convSellFeesText)
+      : null;
+    if (convSellFees !== null && (!Number.isFinite(convSellFees) || convSellFees < 0)) {
+      notify('Invalid sell fees', 'Est. sell fees & tax must be zero or positive.');
+      return;
+    }
 
     const noteText = `Bought from Watchlist @ ${formatCurrency(fill)}${
       sh ? ` (${sh} sh)` : ''
+    }${
+      convBuyFees && convBuyFees > 0
+        ? ` + ${formatCurrency(convBuyFees)} fees`
+        : ''
     } on ${formatDateTime(convBuyAt)} (target entry was ${formatCurrency(
       trade.buyPrice
     )})`;
@@ -546,6 +825,8 @@ export default function TradeDetailScreen() {
       marketPriceAtBuy: convMarketPrice,
       priceSource: convMarketPrice !== null && Math.abs(convMarketPrice - fill) < 0.01 ? 'auto_live' : 'manual',
       shares: sh,
+      buyFees: convBuyFees && convBuyFees > 0 ? roundPrice(convBuyFees) : null,
+      sellFees: convSellFees && convSellFees > 0 ? roundPrice(convSellFees) : null,
       estimatedSellAt: convSellAt,
       reminderEnabled: convRemind,
     });
@@ -723,24 +1004,35 @@ export default function TradeDetailScreen() {
                     </Text>
                   </View>
                 ) : pnl ? (
-                  <View
-                    style={[
-                      styles.pnlPill,
-                      { backgroundColor: isUp ? c.profitBg : c.lossBg },
-                    ]}>
-                    <Text
+                  <>
+                    <View
                       style={[
-                        styles.pnlPillText,
-                        { color: isUp ? c.profit : c.loss },
+                        styles.pnlPill,
+                        { backgroundColor: isUp ? c.profitBg : c.lossBg },
                       ]}>
-                      {formatPercent(pnl.changePercent)}
-                      {pnl.dollarPnl !== null
-                        ? settings.hideAmounts
-                          ? ' (••••)'
-                          : ` (${formatCurrency(pnl.dollarPnl, true)})`
-                        : ''}
-                    </Text>
-                  </View>
+                      <Text
+                        style={[
+                          styles.pnlPillText,
+                          { color: isUp ? c.profit : c.loss },
+                        ]}>
+                        {formatPercent(pnl.changePercent)}
+                        {pnl.dollarPnl !== null
+                          ? settings.hideAmounts
+                            ? pnl.hasFees
+                              ? ' net (••••)'
+                              : ' (••••)'
+                            : ` (${formatCurrency(pnl.dollarPnl, true)}${
+                                pnl.hasFees ? ' net' : ''
+                              })`
+                          : ''}
+                      </Text>
+                    </View>
+                    {pnl.hasFees && (
+                      <Text style={[styles.cleanCaption, { color: c.textMuted }]}>
+                        Clean profit after fees & tax
+                      </Text>
+                    )}
+                  </>
                 ) : null}
               </View>
             )}
@@ -780,15 +1072,82 @@ export default function TradeDetailScreen() {
               )}
             </View>
 
-            {trade.shares !== null && (
+            {!isWatching && trade.shares !== null && totalSpendVal !== null && (
               <View style={styles.gridItem}>
                 <Text style={[styles.metaLabel, { color: c.textMuted }]}>
-                  SHARES & COST
+                  TOTAL SPEND (INCL. TAX)
                 </Text>
                 <Text style={[styles.metaVal, { color: c.text }]}>
+                  {settings.hideAmounts ? '••••' : formatCurrency(totalSpendVal)}
+                </Text>
+                <Text style={[styles.metaSub, { color: c.textSecondary }]}>
                   {settings.hideAmounts
-                    ? '•• sh · ••••'
-                    : `${trade.shares} sh · ${formatCurrency(trade.buyPrice * trade.shares)}`}
+                    ? buyFeesVal > 0
+                      ? '•• sh · incl. buy tax/fees'
+                      : '•• sh · no fees logged'
+                    : buyFeesVal > 0
+                      ? `${trade.shares} sh · incl. ${formatCurrency(buyFeesVal)} tax/fee`
+                      : `${trade.shares} sh · no fees logged`}
+                </Text>
+              </View>
+            )}
+
+            {!isWatching && breakEvenPrice !== null && (
+              <View style={styles.gridItem}>
+                <Text style={[styles.metaLabel, { color: c.textMuted }]}>
+                  SELL ABOVE TO PROFIT
+                </Text>
+                <Text
+                  style={[
+                    styles.metaVal,
+                    {
+                      color: isClosed
+                        ? trade.sellPrice !== null &&
+                          trade.sellPrice >= breakEvenPrice - 1e-9
+                          ? c.profit
+                          : c.loss
+                        : pnl?.isAboveBreakEven
+                          ? c.profit
+                          : pnl && !pnl.isAboveBreakEven
+                            ? c.warning
+                            : c.text,
+                    },
+                  ]}>
+                  {formatCurrency(breakEvenPrice)}
+                </Text>
+                <Text
+                  style={[
+                    styles.metaSub,
+                    {
+                      color: isClosed
+                        ? trade.sellPrice !== null &&
+                          trade.sellPrice >= breakEvenPrice - 1e-9
+                          ? c.profit
+                          : c.loss
+                        : pnl?.isAboveBreakEven
+                          ? c.profit
+                          : pnl && !pnl.isAboveBreakEven
+                            ? c.warning
+                            : c.textSecondary,
+                    },
+                  ]}>
+                  {isClosed
+                    ? trade.sellPrice !== null &&
+                      trade.sellPrice >= breakEvenPrice - 1e-9
+                      ? 'Sold above break-even ✓'
+                      : 'Sold below break-even'
+                    : pnl &&
+                        !pnl.isAboveBreakEven &&
+                        pnl.neededToBreakEvenPerShare !== null &&
+                        pnl.neededToBreakEvenPerShare > 0
+                      ? `Wait +${formatCurrency(pnl.neededToBreakEvenPerShare)} (+${pnl.neededToBreakEvenPercent?.toFixed(2)}%)`
+                      : pnl && pnl.isAboveBreakEven && comparePrice !== null
+                        ? `Clean profit (+${formatCurrency(
+                            roundPrice(comparePrice - breakEvenPrice)
+                          )}/sh)`
+                        : hasRecordedFees
+                          ? `Covers ${sellFeesVal > 0 ? 'buy & sell' : 'buy'} tax`
+                          : 'Equals buy (no fees)'}
                 </Text>
               </View>
             )}
@@ -817,6 +1176,130 @@ export default function TradeDetailScreen() {
               </Text>
             </View>
           </View>
+
+          {/* Clean Profit & Tax Breakdown Strip */}
+          {!isWatching && trade.shares !== null && totalSpendVal !== null && (
+            hasRecordedFees && breakEvenPrice !== null ? (
+              <View
+                style={[
+                  styles.taxBreakdownBox,
+                  {
+                    backgroundColor:
+                      !isClosed && pnl && !pnl.isAboveBreakEven
+                        ? c.warningBg
+                        : c.surfaceAlt,
+                    borderColor:
+                      !isClosed && pnl && !pnl.isAboveBreakEven
+                        ? c.warning
+                        : c.border,
+                  },
+                ]}>
+                <View style={styles.taxBreakdownHeader}>
+                  <Text
+                    style={[
+                      styles.metaLabel,
+                      {
+                        color:
+                          !isClosed && pnl && !pnl.isAboveBreakEven
+                            ? c.warning
+                            : c.accent,
+                      },
+                    ]}>
+                    CLEAN PROFIT & TAX SUMMARY
+                  </Text>
+                  {!isClosed && (
+                    <Pressable onPress={openEditModal} hitSlop={6}>
+                      <Text style={[styles.taxEditLink, { color: c.accent }]}>
+                        Edit spend/tax
+                      </Text>
+                    </Pressable>
+                  )}
+                </View>
+
+                <Text style={[styles.taxBreakdownLine, { color: c.textSecondary }]}>
+                  {settings.hideAmounts
+                    ? `Buy & ${isClosed ? 'actual' : 'est.'} sell fees recorded (masked in Privacy Mode)`
+                    : `Stock ${formatCurrency(
+                        roundPrice(trade.buyPrice * trade.shares)
+                      )} + Buy tax/fee ${formatCurrency(buyFeesVal)}${
+                        sellFeesVal > 0
+                          ? ` · ${isClosed ? 'Sell' : 'Est. sell'} tax/fee ${formatCurrency(
+                              sellFeesVal
+                            )}`
+                          : ''
+                      }`}
+                </Text>
+
+                <Text
+                  style={[
+                    styles.taxBreakdownVerdict,
+                    {
+                      color:
+                        !isClosed && pnl && !pnl.isAboveBreakEven
+                          ? c.warning
+                          : c.text,
+                    },
+                  ]}>
+                  {isClosed && pnl && pnl.dollarPnl !== null
+                    ? settings.hideAmounts
+                      ? `Closed clean return ${formatPercent(
+                          pnl.changePercent
+                        )} after fees & tax.`
+                      : `Net proceeds ${formatCurrency(
+                          pnl.netProceeds ?? 0
+                        )} − Total spend ${formatCurrency(
+                          totalSpendVal
+                        )} = ${formatCurrency(pnl.dollarPnl, true)} clean profit.`
+                    : pnl && !pnl.isAboveBreakEven
+                      ? `After ${
+                          settings.hideAmounts
+                            ? 'fees & tax'
+                            : formatCurrency(totalFeesVal) + ' in fees & tax'
+                        }, wait until ${formatCurrency(
+                          breakEvenPrice
+                        )}/sh to sell for clean profit.`
+                      : pnl && pnl.isAboveBreakEven && pnl.dollarPnl !== null
+                        ? settings.hideAmounts
+                          ? `Above ${formatCurrency(
+                              breakEvenPrice
+                            )} break-even — in clean profit (${formatPercent(
+                              pnl.changePercent
+                            )} net).`
+                          : `Above ${formatCurrency(
+                              breakEvenPrice
+                            )} break-even — selling now nets ${formatCurrency(
+                              pnl.dollarPnl,
+                              true
+                            )} clean profit (vs ${formatCurrency(
+                              pnl.grossDollarPnl ?? 0,
+                              true
+                            )} gross).`
+                        : `Sell above ${formatCurrency(
+                            breakEvenPrice
+                          )}/sh to cover fees & tax and earn clean profit.`}
+                </Text>
+              </View>
+            ) : !isClosed ? (
+              <Pressable
+                onPress={openEditModal}
+                style={[
+                  styles.addFeesPrompt,
+                  { backgroundColor: c.surfaceAlt, borderColor: c.border },
+                ]}>
+                <Ionicons name="receipt-outline" size={14} color={c.accent} />
+                <Text
+                  style={[
+                    styles.addFeesPromptText,
+                    { color: c.textSecondary },
+                  ]}>
+                  Add broker fees, tax, or total spend to calculate clean profit & break-even price
+                </Text>
+                <Text style={[styles.taxEditLink, { color: c.accent }]}>
+                  Add →
+                </Text>
+              </Pressable>
+            ) : null
+          )}
 
           {/* Holding Horizon Progress Bar */}
           {holdProgress && (
@@ -1220,24 +1703,60 @@ export default function TradeDetailScreen() {
               maximumDate={new Date()}
             />
 
-            <Text style={[styles.fieldLabel, { color: c.textSecondary, marginTop: 10 }]}>
-              Actual Sell Price (USD)
-            </Text>
-            <TextInput
-              value={sellPriceText}
-              onChangeText={setSellPriceText}
-              keyboardType="decimal-pad"
-              placeholder="0.00"
-              placeholderTextColor={c.textMuted}
-              style={[
-                styles.modalInput,
-                {
-                  backgroundColor: c.surfaceAlt,
-                  borderColor: c.border,
-                  color: c.text,
-                },
-              ]}
-            />
+            <View style={styles.twoColModalRow}>
+              <View style={{ flex: 1, minWidth: 0 }}>
+                <Text style={[styles.fieldLabel, { color: c.textSecondary, marginTop: 10 }]}>
+                  Actual Sell Price ($)
+                </Text>
+                <TextInput
+                  value={sellPriceText}
+                  onChangeText={setSellPriceText}
+                  keyboardType="decimal-pad"
+                  placeholder="0.00"
+                  placeholderTextColor={c.textMuted}
+                  style={[
+                    styles.modalInput,
+                    {
+                      backgroundColor: c.surfaceAlt,
+                      borderColor: c.border,
+                      color: c.text,
+                    },
+                  ]}
+                />
+              </View>
+
+              <View style={{ flex: 1, minWidth: 0 }}>
+                <View style={[styles.syncLabelRow, { marginTop: 10 }]}>
+                  <Text style={[styles.fieldLabel, { color: c.textSecondary, marginBottom: 0 }]}>
+                    Sell Fees & Tax ($)
+                  </Text>
+                  {buyFeesVal > 0 && (
+                    <Pressable
+                      onPress={() => setSellFeesText(buyFeesVal.toFixed(2))}
+                      hitSlop={4}>
+                      <Text style={{ color: c.accent, fontSize: 10, fontWeight: '800' }}>
+                        = Buy
+                      </Text>
+                    </Pressable>
+                  )}
+                </View>
+                <TextInput
+                  value={sellFeesText}
+                  onChangeText={setSellFeesText}
+                  keyboardType="decimal-pad"
+                  placeholder="0.00"
+                  placeholderTextColor={c.textMuted}
+                  style={[
+                    styles.modalInput,
+                    {
+                      backgroundColor: c.surfaceAlt,
+                      borderColor: c.border,
+                      color: c.text,
+                    },
+                  ]}
+                />
+              </View>
+            </View>
             {sellSyncHint && (
               <Text style={[styles.syncHintText, { color: c.accent }]}>
                 {sellSyncHint}
@@ -1263,7 +1782,9 @@ export default function TradeDetailScreen() {
                         closePnlPreview.changePercent >= 0 ? c.profit : c.loss,
                     },
                   ]}>
-                  REALIZED OUTCOME PREVIEW
+                  {closePnlPreview.hasFees
+                    ? 'CLEAN REALIZED PROFIT PREVIEW'
+                    : 'REALIZED OUTCOME PREVIEW'}
                 </Text>
                 <Text
                   style={[
@@ -1276,8 +1797,12 @@ export default function TradeDetailScreen() {
                   {formatPercent(closePnlPreview.changePercent)}
                   {closePnlPreview.dollarPnl !== null
                     ? settings.hideAmounts
-                      ? ' (••••)'
-                      : ` (${formatCurrency(closePnlPreview.dollarPnl, true)})`
+                      ? closePnlPreview.hasFees
+                        ? ' net (••••)'
+                        : ' (••••)'
+                      : ` (${formatCurrency(closePnlPreview.dollarPnl, true)}${
+                          closePnlPreview.hasFees ? ' net' : ''
+                        })`
                     : ''}
                 </Text>
                 <Text
@@ -1287,6 +1812,9 @@ export default function TradeDetailScreen() {
                     fontSize: 12,
                     fontWeight: '600',
                   }}>
+                  {closePnlPreview.hasFees && !settings.hideAmounts
+                    ? `After ${formatCurrency(closePnlPreview.totalFees)} total fees & tax · `
+                    : ''}
                   {closeAdherencePreview ? closeAdherencePreview.label : ''}
                   {closeTargetHit ? ' · Target price reached!' : ''}
                 </Text>
@@ -1451,6 +1979,25 @@ export default function TradeDetailScreen() {
                 </View>
               </View>
 
+              <Text style={[styles.fieldLabel, { color: c.textSecondary, marginTop: 10 }]}>
+                Tranche Fees & Tax (USD, optional)
+              </Text>
+              <TextInput
+                value={trancheFeesText}
+                onChangeText={setTrancheFeesText}
+                keyboardType="decimal-pad"
+                placeholder="0.00"
+                placeholderTextColor={c.textMuted}
+                style={[
+                  styles.modalInput,
+                  {
+                    backgroundColor: c.surfaceAlt,
+                    borderColor: c.border,
+                    color: c.text,
+                  },
+                ]}
+              />
+
               {trancheSyncHint && (
                 <Text style={[styles.syncHintText, { color: c.accent }]}>
                   {trancheSyncHint}
@@ -1479,7 +2026,11 @@ export default function TradeDetailScreen() {
                     </Text>
                   </Text>
                   <Text style={[styles.metaSub, { color: c.textSecondary }]}>
-                    Total invested: {formatCurrency(averagedPreview.totalCostBasis)}
+                    Total spend (incl. tax):{' '}
+                    {formatCurrency(averagedTotalSpend ?? averagedPreview.totalCostBasis)}
+                    {averagedBreakEven !== null
+                      ? ` · Sell > ${formatCurrency(averagedBreakEven)} to profit`
+                      : ''}
                   </Text>
                 </View>
               )}
@@ -1617,6 +2168,50 @@ export default function TradeDetailScreen() {
                 </View>
               </View>
 
+              <View style={styles.twoColModalRow}>
+                <View style={{ flex: 1, minWidth: 0 }}>
+                  <Text style={[styles.fieldLabel, { color: c.textSecondary, marginTop: 10 }]}>
+                    Buy Fees & Tax ($)
+                  </Text>
+                  <TextInput
+                    value={convBuyFeesText}
+                    onChangeText={setConvBuyFeesText}
+                    keyboardType="decimal-pad"
+                    placeholder="0.00"
+                    placeholderTextColor={c.textMuted}
+                    style={[
+                      styles.modalInput,
+                      {
+                        backgroundColor: c.surfaceAlt,
+                        borderColor: c.border,
+                        color: c.text,
+                      },
+                    ]}
+                  />
+                </View>
+
+                <View style={{ flex: 1, minWidth: 0 }}>
+                  <Text style={[styles.fieldLabel, { color: c.textSecondary, marginTop: 10 }]}>
+                    Est. Sell Fees ($)
+                  </Text>
+                  <TextInput
+                    value={convSellFeesText}
+                    onChangeText={setConvSellFeesText}
+                    keyboardType="decimal-pad"
+                    placeholder="0.00"
+                    placeholderTextColor={c.textMuted}
+                    style={[
+                      styles.modalInput,
+                      {
+                        backgroundColor: c.surfaceAlt,
+                        borderColor: c.border,
+                        color: c.text,
+                      },
+                    ]}
+                  />
+                </View>
+              </View>
+
               {convSyncHint && (
                 <Text style={[styles.syncHintText, { color: c.accent }]}>
                   {convSyncHint}
@@ -1717,13 +2312,13 @@ export default function TradeDetailScreen() {
               />
 
               <View style={styles.twoColModalRow}>
-                <View style={{ flex: 1 }}>
+                <View style={{ flex: 1, minWidth: 0 }}>
                   <Text style={[styles.fieldLabel, { color: c.textSecondary, marginTop: 10 }]}>
                     Buy Price (USD) *
                   </Text>
                   <TextInput
                     value={draftBuyPrice}
-                    onChangeText={setDraftBuyPrice}
+                    onChangeText={handleDraftBuyPriceChange}
                     keyboardType="decimal-pad"
                     placeholder="0.00"
                     placeholderTextColor={c.textMuted}
@@ -1738,13 +2333,13 @@ export default function TradeDetailScreen() {
                   />
                 </View>
 
-                <View style={{ flex: 1 }}>
+                <View style={{ flex: 1, minWidth: 0 }}>
                   <Text style={[styles.fieldLabel, { color: c.textSecondary, marginTop: 10 }]}>
                     Shares (optional)
                   </Text>
                   <TextInput
                     value={draftShares}
-                    onChangeText={setDraftShares}
+                    onChangeText={handleDraftSharesChange}
                     keyboardType="decimal-pad"
                     placeholder="Blank"
                     placeholderTextColor={c.textMuted}
@@ -1759,6 +2354,109 @@ export default function TradeDetailScreen() {
                   />
                 </View>
               </View>
+
+              {!isWatching && (
+                <>
+                  <View style={styles.twoColModalRow}>
+                    <View style={{ flex: 1, minWidth: 0 }}>
+                      <Text style={[styles.fieldLabel, { color: c.textSecondary, marginTop: 10 }]}>
+                        Buy Fees & Tax ($)
+                      </Text>
+                      <TextInput
+                        value={draftBuyFees}
+                        onChangeText={handleDraftBuyFeesChange}
+                        keyboardType="decimal-pad"
+                        placeholder="0.00"
+                        placeholderTextColor={c.textMuted}
+                        style={[
+                          styles.modalInput,
+                          {
+                            backgroundColor: c.surfaceAlt,
+                            borderColor: c.border,
+                            color: c.text,
+                          },
+                        ]}
+                      />
+                    </View>
+
+                    <View style={{ flex: 1, minWidth: 0 }}>
+                      <Text style={[styles.fieldLabel, { color: c.textSecondary, marginTop: 10 }]}>
+                        Total Spend incl. Tax ($)
+                      </Text>
+                      <TextInput
+                        value={draftTotalSpend}
+                        onChangeText={handleDraftTotalSpendChange}
+                        keyboardType="decimal-pad"
+                        placeholder={
+                          draftStockSubtotal !== null
+                            ? draftStockSubtotal.toFixed(2)
+                            : '0.00'
+                        }
+                        placeholderTextColor={c.textMuted}
+                        style={[
+                          styles.modalInput,
+                          {
+                            backgroundColor: c.surfaceAlt,
+                            borderColor: draftTotalSpendBelowCost ? c.loss : c.border,
+                            color: c.text,
+                          },
+                        ]}
+                      />
+                    </View>
+                  </View>
+
+                  {draftTotalSpendBelowCost && draftStockSubtotal !== null && (
+                    <Text style={[styles.syncHintText, { color: c.loss }]}>
+                      Total spend cannot be below stock cost ({formatCurrency(draftStockSubtotal)}).
+                    </Text>
+                  )}
+
+                  <View style={[styles.syncLabelRow, { marginTop: 10 }]}>
+                    <Text style={[styles.fieldLabel, { color: c.textSecondary, marginBottom: 0 }]}>
+                      Est. Sell Fees & Tax ($)
+                    </Text>
+                    {Number.isFinite(draftBuyFeesNum) && draftBuyFeesNum > 0 && (
+                      <Pressable
+                        onPress={() => setDraftSellFees(draftBuyFeesNum.toFixed(2))}
+                        style={[styles.syncPill, { backgroundColor: c.accentSoft }]}>
+                        <Text style={[styles.syncPillText, { color: c.accent }]}>
+                          Same as buy ({formatCurrency(draftBuyFeesNum)})
+                        </Text>
+                      </Pressable>
+                    )}
+                  </View>
+                  <TextInput
+                    value={draftSellFees}
+                    onChangeText={setDraftSellFees}
+                    keyboardType="decimal-pad"
+                    placeholder="0.00 (optional broker/tax on exit)"
+                    placeholderTextColor={c.textMuted}
+                    style={[
+                      styles.modalInput,
+                      {
+                        backgroundColor: c.surfaceAlt,
+                        borderColor: c.border,
+                        color: c.text,
+                      },
+                    ]}
+                  />
+
+                  {draftBreakEvenPreview !== null && (
+                    <Text
+                      style={[
+                        styles.syncHintText,
+                        {
+                          color:
+                            draftBuyFeesNum + draftSellFeesNum > 0
+                              ? c.warning
+                              : c.textSecondary,
+                        },
+                      ]}>
+                      After fees & tax, sell above {formatCurrency(draftBreakEvenPreview)}/sh to make clean profit.
+                    </Text>
+                  )}
+                </>
+              )}
 
               {editSyncHint && (
                 <Text style={[styles.syncHintText, { color: c.accent }]}>
@@ -1948,6 +2646,51 @@ const styles = StyleSheet.create({
     fontSize: 12,
     fontWeight: '800',
     fontVariant: ['tabular-nums'],
+  },
+  cleanCaption: {
+    fontSize: 10,
+    fontWeight: '600',
+    marginTop: 3,
+  },
+  taxBreakdownBox: {
+    borderRadius: 11,
+    borderWidth: StyleSheet.hairlineWidth,
+    padding: 11,
+    gap: 4,
+  },
+  taxBreakdownHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    gap: 8,
+  },
+  taxEditLink: {
+    fontSize: 12,
+    fontWeight: '800',
+  },
+  taxBreakdownLine: {
+    fontSize: 12,
+    fontVariant: ['tabular-nums'],
+  },
+  taxBreakdownVerdict: {
+    fontSize: 13,
+    fontWeight: '700',
+    lineHeight: 18,
+    fontVariant: ['tabular-nums'],
+  },
+  addFeesPrompt: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingHorizontal: 11,
+    paddingVertical: 9,
+    borderRadius: 10,
+    borderWidth: StyleSheet.hairlineWidth,
+  },
+  addFeesPromptText: {
+    flex: 1,
+    fontSize: 12,
+    lineHeight: 16,
   },
   grid: {
     flexDirection: 'row',

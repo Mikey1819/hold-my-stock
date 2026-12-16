@@ -115,7 +115,13 @@ export function computeHistoryAnalytics(closedTrades: Trade[]): HistoryAnalytics
 
   for (const t of valid) {
     const sellPrice = t.sellPrice!;
-    const pnl = calculatePnl(t.buyPrice, sellPrice, t.shares);
+    const pnl = calculatePnl(
+      t.buyPrice,
+      sellPrice,
+      t.shares,
+      t.buyFees ?? null,
+      t.sellFees ?? null
+    );
     const isWin = pnl.changePercent >= 0;
 
     if (isWin) wins += 1;
@@ -270,7 +276,13 @@ export function computePortfolioAllocation(
     const sym = t.symbol.toUpperCase();
     const q = quotes[sym];
     const currentPrice = q?.price ?? t.buyPrice;
-    const pnl = calculatePnl(t.buyPrice, currentPrice, t.shares);
+    const pnl = calculatePnl(
+      t.buyPrice,
+      currentPrice,
+      t.shares,
+      t.buyFees ?? null,
+      t.sellFees ?? null
+    );
     const prev = bySymbol.get(sym) ?? {
       marketValue: 0,
       costBasis: 0,
@@ -281,12 +293,12 @@ export function computePortfolioAllocation(
 
     prev.lotCount += 1;
     prev.pctSum += pnl.changePercent;
-    if (pnl.currentValue !== null && pnl.costBasis !== null) {
+    if (pnl.currentValue !== null && pnl.totalSpend !== null) {
       prev.marketValue += pnl.currentValue;
-      prev.costBasis += pnl.costBasis;
+      prev.costBasis += pnl.totalSpend;
       prev.hasShares = true;
       totalMarketValue += pnl.currentValue;
-      totalCostBasis += pnl.costBasis;
+      totalCostBasis += pnl.totalSpend;
     }
     bySymbol.set(sym, prev);
   }

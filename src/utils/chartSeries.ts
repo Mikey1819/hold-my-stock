@@ -44,6 +44,7 @@ export interface ChartGeometryInput {
   padRight?: number;
   buyAt: number;
   buyPrice: number;
+  breakEvenPrice?: number | null;
   targetSellPrice: number | null;
   sellAt: number | null;
   sellPrice: number | null;
@@ -76,6 +77,7 @@ export interface ChartGeometry {
   lastPoint: { x: number; y: number };
   buyLineY: number;
   buyPin: ChartPin;
+  breakEvenLineY: number | null;
   targetLineY: number | null;
   sellPin: ChartPin | null;
 }
@@ -109,6 +111,16 @@ export function computeChartGeometry(input: ChartGeometryInput): ChartGeometry |
   }
   rawMin = Math.min(rawMin, input.buyPrice);
   rawMax = Math.max(rawMax, input.buyPrice);
+
+  const showBreakEvenLine =
+    typeof input.breakEvenPrice === 'number' &&
+    Number.isFinite(input.breakEvenPrice) &&
+    input.breakEvenPrice > input.buyPrice + 0.005 &&
+    input.breakEvenPrice <= rawMax * 2.5;
+  if (showBreakEvenLine && input.breakEvenPrice) {
+    rawMin = Math.min(rawMin, input.breakEvenPrice);
+    rawMax = Math.max(rawMax, input.breakEvenPrice);
+  }
 
   if (input.sellPrice !== null && input.sellPrice > 0) {
     rawMin = Math.min(rawMin, input.sellPrice);
@@ -158,6 +170,11 @@ export function computeChartGeometry(input: ChartGeometryInput): ChartGeometry |
     tsMs: input.buyAt,
   };
 
+  const breakEvenLineY =
+    showBreakEvenLine && input.breakEvenPrice
+      ? round1(toY(input.breakEvenPrice))
+      : null;
+
   const targetLineY =
     showTargetLine && input.targetSellPrice !== null
       ? round1(toY(input.targetSellPrice))
@@ -192,6 +209,7 @@ export function computeChartGeometry(input: ChartGeometryInput): ChartGeometry |
     lastPoint: coords[coords.length - 1],
     buyLineY,
     buyPin,
+    breakEvenLineY,
     targetLineY,
     sellPin,
   };

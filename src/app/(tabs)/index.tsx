@@ -127,6 +127,7 @@ export default function HoldingsScreen() {
     let totalValue = 0;
     let avgPctSum = 0;
     let avgPctCount = 0;
+    let hasAnyFees = false;
 
     for (const t of openTrades) {
       const cd = getSellCountdown(
@@ -138,12 +139,19 @@ export default function HoldingsScreen() {
 
       const q = quotes[t.symbol];
       if (q) {
-        const pnl = calculatePnl(t.buyPrice, q.price, t.shares);
+        const pnl = calculatePnl(
+          t.buyPrice,
+          q.price,
+          t.shares,
+          t.buyFees ?? null,
+          t.sellFees ?? null
+        );
+        if (pnl.hasFees) hasAnyFees = true;
         avgPctSum += pnl.changePercent;
         avgPctCount += 1;
-        if (pnl.costBasis !== null && pnl.currentValue !== null) {
-          totalCost += pnl.costBasis;
-          totalValue += pnl.currentValue;
+        if (pnl.totalSpend !== null && pnl.netProceeds !== null) {
+          totalCost += pnl.totalSpend;
+          totalValue += pnl.netProceeds;
         }
       }
     }
@@ -161,6 +169,7 @@ export default function HoldingsScreen() {
       totalDollarPnl,
       totalPctPnl,
       hasWeightedCost: totalCost > 0,
+      hasAnyFees,
     };
   }, [openTrades, quotes, settings.dueSoonWindowDays]);
 
@@ -194,7 +203,13 @@ export default function HoldingsScreen() {
       if (filterMode === 'green' || filterMode === 'red') {
         const q = quotes[t.symbol];
         if (!q) return false;
-        const pct = calculatePnl(t.buyPrice, q.price, t.shares).changePercent;
+        const pct = calculatePnl(
+          t.buyPrice,
+          q.price,
+          t.shares,
+          t.buyFees ?? null,
+          t.sellFees ?? null
+        ).changePercent;
         return filterMode === 'green' ? pct >= 0 : pct < 0;
       }
       return true;
@@ -204,10 +219,22 @@ export default function HoldingsScreen() {
       if (sortMode === 'newest') return b.buyAt - a.buyAt;
       if (sortMode === 'best_pnl') {
         const pa = quotes[a.symbol]
-          ? calculatePnl(a.buyPrice, quotes[a.symbol].price, a.shares).changePercent
+          ? calculatePnl(
+              a.buyPrice,
+              quotes[a.symbol].price,
+              a.shares,
+              a.buyFees ?? null,
+              a.sellFees ?? null
+            ).changePercent
           : -9999;
         const pb = quotes[b.symbol]
-          ? calculatePnl(b.buyPrice, quotes[b.symbol].price, b.shares).changePercent
+          ? calculatePnl(
+              b.buyPrice,
+              quotes[b.symbol].price,
+              b.shares,
+              b.buyFees ?? null,
+              b.sellFees ?? null
+            ).changePercent
           : -9999;
         return pb - pa;
       }
@@ -417,7 +444,11 @@ export default function HoldingsScreen() {
                     ]}>
                     <View style={styles.summaryTopRow}>
                       <Text style={[styles.summaryLabel, { color: c.textSecondary }]}>
-                        {summary.hasWeightedCost ? 'UNREALIZED P/L' : 'AVG RETURN'}
+                        {summary.hasWeightedCost
+                          ? summary.hasAnyFees
+                            ? 'CLEAN UNREALIZED P/L'
+                            : 'UNREALIZED P/L'
+                          : 'AVG RETURN'}
                       </Text>
                       {quotesLoading && (
                         <ActivityIndicator size="small" color={c.accent} />
@@ -439,7 +470,9 @@ export default function HoldingsScreen() {
                           {summary.totalDollarPnl !== null
                             ? settings.hideAmounts
                               ? '•••• (Privacy on)'
-                              : formatCurrency(summary.totalDollarPnl, true)
+                              : `${formatCurrency(summary.totalDollarPnl, true)}${
+                                  summary.hasAnyFees ? ' net' : ''
+                                }`
                             : 'Add shares for $ P/L'}
                         </Text>
                       </>

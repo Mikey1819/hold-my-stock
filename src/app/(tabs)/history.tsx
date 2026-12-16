@@ -47,6 +47,14 @@ export default function HistoryScreen() {
     [closedTrades]
   );
 
+  const hasAnyClosedFees = useMemo(
+    () =>
+      closedTrades.some(
+        (t) => (t.buyFees ?? 0) > 0 || (t.sellFees ?? 0) > 0
+      ),
+    [closedTrades]
+  );
+
   const visibleTrades = useMemo(() => {
     const q = searchText.trim().toLowerCase();
 
@@ -70,7 +78,13 @@ export default function HistoryScreen() {
       }
 
       if (t.sellPrice !== null) {
-        const pct = calculatePnl(t.buyPrice, t.sellPrice, t.shares).changePercent;
+        const pct = calculatePnl(
+          t.buyPrice,
+          t.sellPrice,
+          t.shares,
+          t.buyFees ?? null,
+          t.sellFees ?? null
+        ).changePercent;
         if (filterMode === 'winners' && pct < 0) return false;
         if (filterMode === 'losers' && pct >= 0) return false;
       }
@@ -87,11 +101,23 @@ export default function HistoryScreen() {
       if (sortMode === 'best' || sortMode === 'worst') {
         const pa =
           a.sellPrice !== null
-            ? calculatePnl(a.buyPrice, a.sellPrice, a.shares).changePercent
+            ? calculatePnl(
+                a.buyPrice,
+                a.sellPrice,
+                a.shares,
+                a.buyFees ?? null,
+                a.sellFees ?? null
+              ).changePercent
             : 0;
         const pb =
           b.sellPrice !== null
-            ? calculatePnl(b.buyPrice, b.sellPrice, b.shares).changePercent
+            ? calculatePnl(
+                b.buyPrice,
+                b.sellPrice,
+                b.shares,
+                b.buyFees ?? null,
+                b.sellFees ?? null
+              ).changePercent
             : 0;
         return sortMode === 'best' ? pb - pa : pa - pb;
       }
@@ -158,7 +184,7 @@ export default function HistoryScreen() {
                     { backgroundColor: c.surface, borderColor: c.border },
                   ]}>
                   <Text style={[styles.statLabel, { color: c.textSecondary }]}>
-                    AVG RETURN
+                    {hasAnyClosedFees ? 'AVG CLEAN RETURN' : 'AVG RETURN'}
                   </Text>
                   <Text
                     style={[
@@ -171,7 +197,9 @@ export default function HistoryScreen() {
                     {analytics.totalDollarPnl !== null
                       ? settings.hideAmounts
                         ? '•••• (Privacy on)'
-                        : formatCurrency(analytics.totalDollarPnl, true)
+                        : `${formatCurrency(analytics.totalDollarPnl, true)}${
+                            hasAnyClosedFees ? ' net' : ''
+                          }`
                       : `Across ${analytics.count} closed`}
                   </Text>
                 </View>

@@ -60,7 +60,7 @@ module.exports = {
     extra: {
       buildNumber,
       buildLabel: runNumber ? `gh-${runNumber}` : process.env.BUILD_LABEL || 'local',
-      schemaVersion: 2,
+      schemaVersion: 3,
       repoSlug: 'Mikey1819/hold-my-stock',
     },
   },

@@ -80,6 +80,25 @@ async function runMigrations(db: SQLite.SQLiteDatabase): Promise<void> {
       INSERT OR IGNORE INTO app_meta (key, value, updated_at)
       VALUES ('schema_migrated_v2', 'true', ${Date.now()});
 
+      PRAGMA user_version = 2;
+    `);
+    version = 2;
+  }
+
+  if (version < 3) {
+    // Forward-only additive columns for buy/sell fees & tax (total spend + break-even sell price)
+    const cols = await db.getAllAsync<{ name: string }>('PRAGMA table_info(trades)');
+    const existing = new Set(cols.map((c) => c.name));
+    if (!existing.has('buy_fees')) {
+      await db.execAsync('ALTER TABLE trades ADD COLUMN buy_fees REAL;');
+    }
+    if (!existing.has('sell_fees')) {
+      await db.execAsync('ALTER TABLE trades ADD COLUMN sell_fees REAL;');
+    }
+    await db.execAsync(`
+      INSERT OR IGNORE INTO app_meta (key, value, updated_at)
+      VALUES ('schema_migrated_v3', 'true', ${Date.now()});
+
       PRAGMA user_version = ${CURRENT_SCHEMA_VERSION};
     `);
     version = CURRENT_SCHEMA_VERSION;

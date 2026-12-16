@@ -48,8 +48,10 @@ import {
 import {
   addMonths,
   calculateAveragedPosition,
+  calculateBreakEvenPrice,
   calculatePnl,
   computeReminderFireDate,
+  deriveFeesFromTotalSpend,
   findNearestCandle,
   getSellCountdown,
   normalizeUsTicker,
@@ -1168,4 +1170,149 @@ test('defaultChartRange preference normalizes, round-trips through backup, and r
 
   const parsed = parseBackupPayload(serializeBackup([], [], now, s));
   assert.equal(parsed.settings?.defaultChartRange, '1y');
+});
+
+test('total spend, fees/tax, clean profit, and break-even sell price math stay exact', () => {
+  // Break-even rounds UP to nearest cent so selling at displayed price guarantees >= $0 clean profit
+  // (3 * $100 + $5 buy fee + $5 sell fee) / 3 = $103.3333... -> $103.34
+  assert.equal(calculateBreakEvenPrice(100, 3, 5, 5), 103.34);
+  // Exact cent stays exact without bumping an extra cent
+  assert.equal(calculateBreakEvenPrice(100, 10, 12.5, 12.5), 102.5);
+  // Zero fees equals buy price; missing shares returns null
+  assert.equal(calculateBreakEvenPrice(250.25, 4, null, null), 250.25);
+  assert.equal(calculateBreakEvenPrice(250.25, null, 10, 10), null);
+
+  // 2-way sync: derive implied buy fees from broker Total Spend
+  assert.equal(deriveFeesFromTotalSpend(1562.55, 310.01, 5), 12.5);
+  assert.equal(deriveFeesFromTotalSpend(1550.05, 310.01, 5), 0);
+  assert.equal(deriveFeesFromTotalSpend(1500, 310.01, 5), null); // Below stock cost -> invalid
+
+  // Case 1: Stock rose +$2/sh (+$10 gross) yet STILL underwater after $12.50 buy + $12.50 sell fees
+  const belowBe = calculatePnl(310, 312, 5, 12.5, 12.5);
+  assert.equal(belowBe.costBasis, 1550);
+  assert.equal(belowBe.totalSpend, 1562.5);
+  assert.equal(belowBe.netProceeds, 1547.5);
+  assert.equal(belowBe.grossDollarPnl, 10);
+  assert.equal(belowBe.dollarPnl, -15); // Clean loss despite price > buyPrice!
+  assert.equal(belowBe.hasFees, true);
+  assert.equal(belowBe.breakEvenSellPrice, 315);
+  assert.equal(belowBe.isAboveBreakEven, false);
+  assert.equal(belowBe.neededToBreakEvenPerShare, 3);
+  assert.ok(Math.abs((belowBe.neededToBreakEvenPercent ?? 0) - (3 / 312) * 100) < 0.001);
+
+  // Case 2: Above break-even -> clean profit positive, neededToBreakEven = 0
+  const aboveBe = calculatePnl(310, 330, 5, 12.5, 12.5);
+  assert.equal(aboveBe.dollarPnl, 75); // (1650 - 12.5) - (1550 + 12.5)
+  assert.equal(aboveBe.isAboveBreakEven, true);
+  assert.equal(aboveBe.neededToBreakEvenPerShare, 0);
+  assert.equal(aboveBe.neededToBreakEvenPercent, 0);
+  assert.ok(Math.abs(aboveBe.changePercent - (75 / 1562.5) * 100) < 0.001);
+});
+
+test('fees & break-even flow through history analytics, chart geometry, receipt Privacy Mode, JSON backup & 23-col CSV', () => {
+  const now = Date.UTC(2026, 11, 16, 12, 0, 0);
+  const feeTrade: Trade = {
+    id: 'trd_fee_1',
+    symbol: 'AAPL',
+    companyName: 'Apple Inc.',
+    buyAt: now - 30 * DAY_MS,
+    buyPrice: 300,
+    marketPriceAtBuy: 300,
+    priceSource: 'auto_daily',
+    shares: 5,
+    buyFees: 10,
+    sellFees: 15,
+    buyReason: 'Services growth & buybacks.',
+    thesisTags: ['Long-Term Compounder'],
+    estimatedSellAt: now + 60 * DAY_MS,
+    estimatedSellLabel: '3 months',
+    targetSellPrice: 360,
+    exitCondition: null,
+    reminderEnabled: true,
+    reminderId: null,
+    status: 'closed',
+    sellAt: now - 2 * DAY_MS,
+    sellPrice: 304, // Gross +$20 (+$4/sh), but after $25 fees -> Clean -$5 loss!
+    sellReflection: 'Fees ate the small gain.',
+    createdAt: now - 30 * DAY_MS,
+    updatedAt: now - 2 * DAY_MS,
+  };
+
+  // History analytics classifies trade by clean profit (loss after fees!)
+  const stats = computeHistoryAnalytics([feeTrade]);
+  assert.equal(stats.wins, 0);
+  assert.equal(stats.losses, 1);
+  assert.equal(stats.totalDollarPnl, -5);
+
+  // Chart geometry renders break-even horizontal guide when breakEvenPrice > buyPrice
+  const geomWithBe = computeChartGeometry({
+    points: [
+      { tsMs: now - 20 * DAY_MS, price: 295 },
+      { tsMs: now - 10 * DAY_MS, price: 308 },
+      { tsMs: now, price: 320 },
+    ],
+    width: 312,
+    height: 172,
+    buyAt: now - 20 * DAY_MS,
+    buyPrice: 300,
+    breakEvenPrice: 305,
+    targetSellPrice: 360,
+    sellAt: null,
+    sellPrice: null,
+  });
+  assert.ok(geomWithBe && geomWithBe.breakEvenLineY !== null);
+  assert.ok(geomWithBe.breakEvenLineY < geomWithBe.buyLineY);
+
+  // Privacy Mode receipt hides Total Spend & dollar P/L, while keeping per-share Break-Even visible
+  const privReceipt = formatTradeReceipt(feeTrade, { hideAmounts: true });
+  assert.ok(!privReceipt.includes('Total Spend'), 'Privacy Mode must hide Total Spend');
+  assert.ok(!privReceipt.includes('-$5.00'), 'Privacy Mode must hide dollar P/L');
+  assert.match(privReceipt, /Break-Even Sell Price \(after fees & tax\): \$305\.00/);
+
+  const pubReceipt = formatTradeReceipt(feeTrade, { hideAmounts: false });
+  assert.match(pubReceipt, /Total Spend \(incl\. fees & tax\): \$1,510\.00/);
+  assert.match(pubReceipt, /Clean Return -0\.33% \(-\$5\.00 net\)/);
+
+  // Backup JSON v3 round-trip + 23-column CSV export
+  const json = serializeBackup([feeTrade], [], now);
+  const parsed = parseBackupPayload(json);
+  assert.equal(parsed.schemaVersion, 3);
+  assert.equal(parsed.trades[0].buyFees, 10);
+  assert.equal(parsed.trades[0].sellFees, 15);
+
+  // Legacy v2 backup without buyFees/sellFees normalizes safely to null
+  const legacyParsed = parseBackupPayload(
+    JSON.stringify({
+      app: 'HoldMyStock',
+      schemaVersion: 2,
+      trades: [
+        {
+          id: 'trd_legacy',
+          symbol: 'MSFT',
+          companyName: 'Microsoft',
+          buyAt: now - 10 * DAY_MS,
+          buyPrice: 400,
+          shares: 2,
+          buyReason: 'Legacy trade without fees fields',
+          estimatedSellAt: now + 90 * DAY_MS,
+          status: 'open',
+          createdAt: now - 10 * DAY_MS,
+          updatedAt: now - 10 * DAY_MS,
+        },
+      ],
+      notes: [],
+    })
+  );
+  assert.equal(legacyParsed.trades[0].buyFees, null);
+  assert.equal(legacyParsed.trades[0].sellFees, null);
+
+  const csv = tradesToCsv([feeTrade]);
+  const [headerLine, rowLine] = csv.split('\n');
+  assert.equal(headerLine.split(',').length, 23);
+  assert.ok(headerLine.includes('Total Spend (USD)'));
+  assert.ok(headerLine.includes('Break-Even Sell Price (USD)'));
+  assert.ok(headerLine.includes('Clean Profit (USD)'));
+  assert.ok(rowLine.includes('1510.00'));
+  assert.ok(rowLine.includes('305.00'));
+  assert.ok(rowLine.includes('-5.00'));
 });
